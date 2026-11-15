@@ -239,6 +239,10 @@ button.list-item:hover { background: var(--chip); }
 .status-line { display: flex; align-items: center; gap: var(--s2); justify-content: space-between; flex-wrap: wrap; }
 .status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 99px; background: var(--warning-soft); color: var(--warning); font-weight: 800; font-size: 14px; }
 .status-pill.ok { background: var(--success-soft); color: var(--success); }
+/* الأسابيع الإضافية (١١–١٥): لا تدخل في المجموع */
+.status-pill.extra { background: var(--primary-soft); color: var(--primary-strong); }
+.chip.extra { border-style: dashed !important; }
+.extra-row td { background: var(--chip); }
 .toggle-line { display: inline-flex; align-items: center; gap: var(--s2); font-weight: 700; font-size: 14px; }
 .search { position: relative; }
 .search svg.i { position: absolute; inset-inline-start: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }

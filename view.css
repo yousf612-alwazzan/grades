@@ -291,6 +291,8 @@ button { font: inherit; color: inherit; }
 .wk.done::after { background: var(--success); }
 .wk.part::after { background: var(--warning); }
 .wk:hover { background: var(--hover); }
+/* الأسابيع الإضافية (١١–١٥): لا تدخل في المجموع */
+.wk.extra { outline: 1px dashed currentColor; outline-offset: -4px; }
 .wk.active { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .wk.active::after { background: var(--on-primary); opacity: .7; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 8px 10px 0; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); margin-top: 6px; }

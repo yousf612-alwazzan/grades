@@ -4,11 +4,13 @@
 
 export const CONFIG = {
   appName: 'متابعة الدرجات',
-  version: '2.26.4',
-  releaseDate: '2026-10-21',
+  version: '2.27.0',
+  releaseDate: '2026-11-15',
 
   // قواعد الدرجات
   weeks: 10,
+  // أسابيع إضافية بعد العاشر (١١–١٥): للرصد والحضور والمتابعة فقط، لا تدخل في الفترتين ولا المجموع ولا الكشف الرسمي
+  extraWeeks: 5,
   criteria: [
     { key: 'b', label: 'السلوك', short: 'سلوك' },
     { key: 't', label: 'الأدوات', short: 'أدوات' },

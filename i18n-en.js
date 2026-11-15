@@ -1,6 +1,8 @@
 // ترجمة الواجهة للإنجليزية. المفتاح = النص العربي كما في الكود (و{} مكان كل قيمة متغيرة؛ {0} {1} لإعادة الترتيب).
 // لتعديل ترجمة: غيّر النص الإنجليزي فقط. نص بلا ترجمة يظهر بالعربية.
 export default {
+  "صفحة الدرجات النهائية على الكمبيوتر: زر «الكل كامل» يعطي الكل الدرجة الكاملة ثم يعدّل المعلم من لا يستحق": "Final grades on the computer: a «Full marks for all» button gives everyone full marks, then the teacher adjusts those who don't deserve it",
+  "١٥ أسبوع: الأسابيع ١١–١٥ إضافية للرصد والحضور ولا تدخل في المجموع": "15 weeks: weeks 11–15 are extra, for grading and attendance only, and don't count in the total",
   "({} جديد)": "({} new)",
   "لا توجد تنبيهات — كل شي تمام.": "No alerts — all good.",
   "رئيس القسم يوقف حساب المعلم اللي خرج من المدرسة أو يعيد تفعيله (القسم ← المعلمون)": "The head of department can disable the account of a teacher who left the school, or re-enable it (Department → Teachers)",
@@ -1186,6 +1188,13 @@ export default {
   "كل الأسابيع": "All weeks",
   "كل الأسماء موجودة مسبقًا ({})": "All names already exist ({})",
   "كل البنود": "All criteria",
+  "كل الدرجات النهائية": "All final grades",
+  "أسبوع إضافي — لا يدخل في المجموع": "Extra week — not counted in the total",
+  "إضافي": "extra",
+  "الكل كامل": "Full marks for all",
+  "ثم عدّل درجة من لا يستحق الكامل.": "Then change the grade of anyone who doesn't deserve full marks.",
+  "تعبئة {} بالدرجة الكاملة؟": "Fill {} with full marks?",
+  "ستوضع الدرجة الكاملة في {} فارغة لـ {}. الخانات التي فيها درجات لا تتغير، ويمكنك التراجع بعدها.": "Full marks will be put in {0} that are empty for {1}. Cells that already have grades stay unchanged, and you can undo afterwards.",
   "كل الصفوف والدرجات في ملف — على الجوال وفي iCloud": "All classes and grades in one file — on the phone and in iCloud",
   "كل الصفوف والدرجات من هذا الجهاز — احفظ نسخة أولًا": "All classes and grades on this device — save a backup first",
   "كل الطلاب مع الدرجات والغياب والملاحظات": "All students with grades, absences and notes",

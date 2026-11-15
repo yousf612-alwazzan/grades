@@ -9,7 +9,7 @@ import { sanitizeRoster, gradeName, sectionLabel, sortedSections, sortedGrades, 
 import { DAYS, SCHOOL_DAYS, REMIND_CHOICES, sanitizeSchedule, sortSchedule, nextOccurrence, buildICS, syncNativeReminders, minutesText, periodText } from './reminders.js';
 import { sanitizeTimetable, entriesFor, unmatchedClasses } from './timetable.js';
 import {
-  WEEKS, ITEMS, MAX_STUDENTS, parseScore, fmt, emptyClassData, getItems, setItem, getFin, setFin,
+  WEEKS, ALL_WEEKS, isExtraWeek, ITEMS, MAX_STUDENTS, parseScore, fmt, emptyClassData, getItems, setItem, getFin, setFin,
   getWeekMeta, setWeekMeta, weekTotal, periodScore, formative, finalTotal, studentSummary,
   studentComplete, weekRemaining, weekComplete, finalsRemaining, firstIncompleteWeek, progress,
   studentCardText, cleanNames, arCompare, remapData, nameKey,
@@ -848,7 +848,7 @@ function hasAnyGrades() {
   return S.classes.some((c) => progress(dataOf(c.id), c.names.length).filled > 0);
 }
 function studentHasGrades(data, idx) {
-  for (let w = 1; w <= WEEKS; w++) if (getItems(data, w, idx).some((v) => v != null)) return true;
+  for (let w = 1; w <= ALL_WEEKS; w++) if (getItems(data, w, idx).some((v) => v != null)) return true;
   return getFin(data, idx).some((v) => v != null);
 }
 const haptic = (t) => { if (S.settings.haptics) platform.haptic(t); };
@@ -902,7 +902,7 @@ function fillLessons(c, overwrite = false) {
   let n = 0;
   lessons.forEach((text, i) => {
     const w = i + 1;
-    if (w > WEEKS || !text) return;
+    if (w > ALL_WEEKS || !text) return;
     const cur = getWeekMeta(d, w).lesson;
     if (cur === text || (cur && !overwrite)) return;
     setWeekMeta(d, w, 'lesson', text);
@@ -1756,7 +1756,7 @@ function ClassScreen(p) {
     <button type="button" class="icon-btn" data-act="week-step" data-dir="1" aria-label="الأسبوع التالي" ${p.tab === 'fin' ? 'disabled' : ''}>${icon('next')}</button>
   </div>`;
 
-  const chips = T`<div class="chips" role="tablist" aria-label="الأسابيع">${Array.from({ length: WEEKS }, (_, i) => {
+  const chips = T`<div class="chips" role="tablist" aria-label="الأسابيع">${Array.from({ length: ALL_WEEKS }, (_, i) => {
     const w = i + 1;
     const done = n && weekComplete(d, w, n);
     return T`<button type="button" role="tab" class="chip ${done ? 'done' : ''}" aria-selected="${p.tab === w}" data-act="tab" data-tab="${w}">${done ? icon('check') : ''}أسبوع ${ar(w)}</button>`;
@@ -1779,7 +1779,7 @@ function ClassScreen(p) {
     ? (finalsRemaining(d, n) ? T`<span class="status-pill">${icon('warn')} باقي ${ar(finalsRemaining(d, n))} من ${ar(n)} طالب</span>` : T`<span class="status-pill ok">${icon('checkCircle')} اكتملت الدرجات النهائية</span>`)
     : weekStatusHTML(d, p.tab, n);
   // اللوحة مخفية: الأسابيع تظهر مختصرة في الرأس (لا طريقة أخرى لتغيير الأسبوع)
-  const miniWeeks = S.ui.sideHidden ? `<select class="select hdr-week" data-week-select aria-label="${tr('الأسبوع')}">${Array.from({ length: WEEKS }, (_, k) => k + 1).map((x) => `<option value="${x}" ${p.tab === x ? 'selected' : ''}>${T`الأسبوع ${ar(x)}`}</option>`).join('')}<option value="fin" ${p.tab === 'fin' ? 'selected' : ''}>${tr('الدرجات النهائية')}</option></select>` : '';
+  const miniWeeks = S.ui.sideHidden ? `<select class="select hdr-week" data-week-select aria-label="${tr('الأسبوع')}">${Array.from({ length: ALL_WEEKS }, (_, k) => k + 1).map((x) => `<option value="${x}" ${p.tab === x ? 'selected' : ''}>${T`الأسبوع ${ar(x)}`}</option>`).join('')}<option value="fin" ${p.tab === 'fin' ? 'selected' : ''}>${tr('الدرجات النهائية')}</option></select>` : '';
   const lessonTxt = wide && n && typeof p.tab === 'number' ? getWeekMeta(d, p.tab).lesson : '';
   const hdr = wide && n ? T`${miniWeeks}<span class="lesson-center" title="عنوان الدرس">${esc(lessonTxt)}</span>
     <div class="search hdr-search">${icon('search')}<input class="input" type="search" data-search placeholder="ابحث باسم الطالب أو رقمه" value="${esc(S.ui.search)}" aria-label="بحث"></div>` : '';
@@ -1814,10 +1814,11 @@ function skeleton() {
 function weekDateCard(c, d, p) {
   const n = c.names.length;
   const w = p.tab;
-  const weeks = Array.from({ length: WEEKS }, (_, j) => {
+  const weeks = Array.from({ length: ALL_WEEKS }, (_, j) => {
     const x = j + 1;
     const done = n && weekComplete(d, x, n);
-    return T`<button type="button" role="tab" class="chip wk-mini ${done ? 'done' : ''}" aria-selected="${w === x}" data-act="tab" data-tab="${x}" aria-label="الأسبوع ${ar(x)}">${ar(x)}</button>`;
+    const ex = isExtraWeek(x);
+    return T`<button type="button" role="tab" class="chip wk-mini ${done ? 'done' : ''} ${ex ? 'extra' : ''}" aria-selected="${w === x}" data-act="tab" data-tab="${x}" aria-label="الأسبوع ${ar(x)}" ${ex ? `title="${tr('أسبوع إضافي — لا يدخل في المجموع')}"` : ''}>${ar(x)}</button>`;
   }).join('');
   const meta = typeof w === 'number' ? getWeekMeta(d, w) : null;
   return T`<div class="side-card wd-card">
@@ -1883,7 +1884,7 @@ function setFilter(f) { S.ui.filter = FILTER_KEYS.includes(f) ? f : 'all'; S.ui.
 // عدد مرات انطباق الفلتر على الطالب (٠ = لا ينطبق)
 function stuStat(d, w, i, f, sc = S.ui.fscope) {
   if (f === 'missing') return studentComplete(d, w, i) ? 0 : 1;
-  const weeks = sc === 'all' ? Array.from({ length: WEEKS }, (_, j) => j + 1) : [w];
+  const weeks = sc === 'all' ? Array.from({ length: ALL_WEEKS }, (_, j) => j + 1) : [w];
   if (f === 'absent') return weeks.filter((x) => isAbsent(d, x, i)).length;
   if (f === 'star') return weeks.filter((x) => isStar(d, x, i)).length;
   if (f === 'notes') return getNotes(d, i).filter((nt) => sc === 'all' || nt.w === w).length;
@@ -2036,6 +2037,7 @@ function weekTab(c, d, w) {
 
 function weekStatusHTML(d, w, n) {
   const rem = weekRemaining(d, w, n);
+  if (isExtraWeek(w)) return T`<span class="status-pill extra">أسبوع إضافي — لا يدخل في المجموع</span>`;
   return rem ? T`<span class="status-pill">${icon('warn')} باقي ${ar(rem)} من ${ar(n)} طالب</span>` : T`<span class="status-pill ok">${icon('checkCircle')} اكتمل هذا الأسبوع</span>`;
 }
 
@@ -2216,6 +2218,15 @@ function finTab(c, d) {
   void intro; void status;
   const side = T`${weekDateCard(c, d, route().p || { tab: 'fin' })}
     <div class="side-card"><button type="button" class="btn sm block ${S.ui.missingOnly ? 'primary' : ''}" data-act="missing-toggle" aria-pressed="${S.ui.missingOnly}">الناقص فقط</button></div>
+    <div class="side-card">
+      <div class="side-title">تعبئة سريعة <span class="hint">الخانات الفارغة فقط</span></div>
+      <div class="fill-tools">
+        <button type="button" class="btn sm success all" data-act="fill-fin" data-k="all">${icon('check')} الكل كامل</button>
+        ${FINS.map((f, k) => `<button type="button" class="btn sm" data-act="fill-fin" data-k="${k}">${esc(f.short || f.label)} ${ar(f.max)}</button>`).join('')}
+      </div>
+      <p class="hint" style="margin:8px 0 0">${tr('ثم عدّل درجة من لا يستحق الكامل.')}</p>
+      ${S.ui.undo && S.ui.undo.classId === c.id && S.ui.undo.week === 'fin' ? T`<button type="button" class="btn sm danger-ghost block" style="margin-top:8px" data-act="undo-bulk">${icon('undo')} تراجع عن «${S.ui.undo.label}»</button>` : ''}
+    </div>
     <div class="side-card"><div class="side-title">الدرجات النهائية</div><p class="hint" style="margin:0">${FINS.map((f) => T`${esc(f.label)} من ${ar(f.max)}`).join(tr('، '))}. المجموع من ${ar(100)} يظهر عند اكتمال كل الأسابيع والدرجات.</p></div>`;
   return T`<div class="cls-desk ${S.ui.sideHidden ? 'side-off' : ''}">
     <div class="cls-main">
@@ -2378,6 +2389,14 @@ function studentCardBody(c, i, { compact: small = false, week = null } = {}) {
     if (w === 5) rows.push(T`<tr class="sum"><td class="start" colspan="${compact ? 5 : 6}">الفترة الأولى (من 20)</td><td class="num">${fmt(sm.p1)}</td></tr>`);
   }
   rows.push(T`<tr class="sum"><td class="start" colspan="${compact ? 5 : 6}">الفترة الثانية (من 20)</td><td class="num">${fmt(sm.p2)}</td></tr>`);
+  // الأسابيع الإضافية: تظهر إن رُصد فيها شيء فقط، ولا تدخل في المجموع
+  for (let w = WEEKS + 1; w <= ALL_WEEKS; w++) {
+    const it = getItems(d, w, i);
+    const abs = isAbsent(d, w, i);
+    if (!abs && it.every((v) => v == null)) continue;
+    const meta = getWeekMeta(d, w);
+    rows.push(`<tr class="extra-row ${abs ? 'abs-row' : ''}"><td class="start"><b>${ar(w)}</b><small class="muted"> ${tr('إضافي')}</small></td>${compact ? '' : `<td class="muted">${esc(meta.date) || '—'}</td>`}${abs ? T`<td colspan="${ITEMS}" class="abs-cell">غائب</td>` : it.map((v) => `<td class="num">${fmt(v)}</td>`).join('')}<td class="num"><b>${fmt(weekTotal(d, w, i))}</b></td></tr>`);
+  }
   return T`<div class="stack">
     <div><p class="big-name" ${small ? 'style="font-size:21px"' : ''}>${esc(c.names[i])}</p>
       <div class="meta">${esc(c.label)} — رقم ${ar(i + 1)}${S.settings.subject ? tr('، ') + esc(S.settings.subject) : ''}</div></div>
@@ -3510,7 +3529,7 @@ function displayData(c, only = null) {
     return out;
   };
   const out = { weeks: {}, fin: pick(d.fin), t: d.t };
-  for (let w = 1; w <= WEEKS; w++) {
+  for (let w = 1; w <= ALL_WEEKS; w++) {
     const wk = (d.weeks || {})[w];
     const issue = {};
     if (o.issues) c.names.forEach((_, i) => { if ((only == null || i === only) && !o.hidden.has(i) && weekIssues(d, w, i).length) issue[i] = true; });
@@ -3804,7 +3823,7 @@ function applyEditOp(c, m) {
   const i = Number(m.idx);
   if (!Number.isInteger(i) || i < 0 || i >= c.names.length) return null;
   const w = Number(m.week);
-  const okWeek = Number.isInteger(w) && w >= 1 && w <= WEEKS;
+  const okWeek = Number.isInteger(w) && w >= 1 && w <= ALL_WEEKS;
   if (m.kind === 'item' && okWeek) {
     const k = Number(m.k);
     if (!(k >= 0 && k < ITEMS)) return null;
@@ -4075,7 +4094,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'week-step': {
-      const order = [...Array(WEEKS).keys()].map((x) => x + 1).concat(['fin']);
+      const order = [...Array(ALL_WEEKS).keys()].map((x) => x + 1).concat(['fin']);
       const j = order.indexOf(p.tab) + +el.dataset.dir;
       if (j >= 0 && j < order.length) { S.ui.undo = null; p.tab = order[j]; S.ui.tab[p.id] = p.tab; S.ui.search = ''; p.painted = true; render({ scrollTop: true }); }
       break;
@@ -4094,6 +4113,7 @@ document.addEventListener('click', async (e) => {
     case 'share-student': shareStudent(el.dataset.id, +el.dataset.idx); break;
     case 'chip': case 'full': case 'other': await onScoreAction(act, el, p); break;
     case 'fill': quickFill(p, el.dataset.k); break;
+    case 'fill-fin': quickFillFin(p, el.dataset.k); break;
     case 'today': {
       const d = new Date();
       const v = ar(`${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`);
@@ -4269,7 +4289,7 @@ function showWeekPicker(p) {
   };
   const finDone = !finalsRemaining(d, n);
   const s = openSheet(T`<h2>اختر الأسبوع</h2>
-    <div class="wk-grid">${[...Array(WEEKS).keys()].map((x) => cell(x + 1)).join('')}</div>
+    <div class="wk-grid">${[...Array(ALL_WEEKS).keys()].map((x) => cell(x + 1)).join('')}</div>
     <button type="button" class="wk wide ${finDone ? 'done' : ''} ${p.tab === 'fin' ? 'on' : ''}" data-act="tab" data-tab="fin"><b>الدرجات النهائية</b><small>${finDone ? tr('✓ مكتملة') : T`باقي ${ar(finalsRemaining(d, n))}`}</small></button>`, { label: tr('اختر الأسبوع') });
   s.sheet.addEventListener('click', (e) => { if (e.target.closest('[data-act="tab"]')) setTimeout(() => s.close(), 0); });
 }
@@ -4410,6 +4430,39 @@ async function quickFill(p, which) {
   // يبقى زر التراجع ظاهرًا في شريط الإجراءات حتى تعبئة أخرى أو تغيير الأسبوع
   S.ui.undo = { classId: c.id, week: w, label: which === 'all' ? T`الكل ${ar(CONFIG.itemMax)}` : `${CRIT[+which].short} ${ar(CONFIG.itemMax)}`, fn: undo };
   rerenderList(); refreshChip(c, w); refreshAside();
+  toast(T`عُبّئت ${cells(plan.length)} (${label})`, { action: { label: tr('تراجع'), fn: () => S.ui.undo && S.ui.undo.fn === undo && undo() } });
+}
+
+// الدرجات النهائية (المشاريع والعملي): الدرجة الكاملة لكل الفارغين، ثم يعدّل المعلم من لا يستحق
+async function quickFillFin(p, which) {
+  const c = cls(p.id); const d = dataOf(c.id);
+  const ks = which === 'all' ? FINS.map((_, k) => k) : [+which];
+  const plan = [];
+  c.names.forEach((_, i) => {
+    const fin = getFin(d, i);
+    ks.forEach((k) => { if (fin[k] == null) plan.push([i, k]); });
+  });
+  if (!plan.length) { toast(tr('لا توجد خانات فارغة لتعبئتها')); return; }
+  const label = which === 'all' ? tr('كل الدرجات النهائية') : FINS[+which].label;
+  const who = new Set(plan.map(([i]) => i)).size;
+  const ok = await confirmDialog({ title: T`تعبئة ${label} بالدرجة الكاملة؟`, text: T`ستوضع الدرجة الكاملة في ${cells(plan.length)} فارغة لـ ${students(who)}. الخانات التي فيها درجات لا تتغير، ويمكنك التراجع بعدها.`, ok: tr('عبّئ') });
+  if (!ok) return;
+  plan.forEach(([i, k]) => setFin(d, i, k, FINS[k].max));
+  markDirty(c.id);
+  const touched = [...new Set(plan.map(([i]) => i))];
+  touched.forEach((i) => livePatchFin(c.id, i));
+  haptic('success');
+  const undo = () => {
+    // ما عدّله المعلم بعد التعبئة يبقى كما هو
+    plan.forEach(([i, k]) => { if (getFin(d, i)[k] === FINS[k].max) setFin(d, i, k, null); });
+    markDirty(c.id);
+    touched.forEach((i) => livePatchFin(c.id, i));
+    S.ui.undo = null;
+    rerenderList(); refreshChip(c, 'fin'); refreshAside();
+    toast(tr('تم التراجع'));
+  };
+  S.ui.undo = { classId: c.id, week: 'fin', label: which === 'all' ? tr('الكل كامل') : `${FINS[+which].short || FINS[+which].label} ${ar(FINS[+which].max)}`, fn: undo };
+  rerenderList(); refreshChip(c, 'fin'); refreshAside();
   toast(T`عُبّئت ${cells(plan.length)} (${label})`, { action: { label: tr('تراجع'), fn: () => S.ui.undo && S.ui.undo.fn === undo && undo() } });
 }
 

@@ -2,7 +2,7 @@
 import CONFIG from './config.js';
 import { ViewerLink, FrameCollector, renderQR, splitFrames, iceServersFrom, wakeLock, newShortCode, shortRoom, publishShort, fmtShortCode, relaySupported } from './live.js';
 import {
-  WEEKS, FIN_MAX, toArabicDigits, fmt, weekTotal, periodScore, formative, finalTotal,
+  WEEKS, ALL_WEEKS, FIN_MAX, toArabicDigits, fmt, weekTotal, periodScore, formative, finalTotal,
   studentSummary, getItems, getFin, getWeekMeta, progress, weekRemaining, arCompare, round2,
 } from './grades-core.js';
 import { T, tr, trCrit, setLang, lang as curLang, translateStatic } from './i18n.js';
@@ -408,7 +408,7 @@ function setScreen(s) {
 
 // ---------- الرسائل ----------
 const isIdx = (i, n) => Number.isInteger(i) && i >= 0 && i < n;
-const isWeek = (w) => Number.isInteger(Number(w)) && Number(w) >= 1 && Number(w) <= WEEKS;
+const isWeek = (w) => Number.isInteger(Number(w)) && Number(w) >= 1 && Number(w) <= ALL_WEEKS;
 const cleanNum = (v, max) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? v : null);
 const isSolo = () => model && model.scope && model.scope.kind === 'student';
 
@@ -610,8 +610,8 @@ function renderGrid() {
   const nameTh = `<th class="col-name sticky-b" scope="col">${sortHeader('name', tr('الاسم'))}</th>`;
   const stars = (i) => {
     if (ui.view === 'week') return (issueAt(d, ui.week, i) ? tr('<span class="issue-badge" title="تنبيه">!</span>') : '') + (starAt(d, ui.week, i) ? tr('<span class="star-badge" title="نجمة تميّز">${I.star}</span>') : '');
-    let n = 0; for (let w = 1; w <= WEEKS; w++) if (starAt(d, w, i)) n++;
-    let k = 0; for (let w = 1; w <= WEEKS; w++) if (issueAt(d, w, i)) k++;
+    let n = 0; for (let w = 1; w <= ALL_WEEKS; w++) if (starAt(d, w, i)) n++;
+    let k = 0; for (let w = 1; w <= ALL_WEEKS; w++) if (issueAt(d, w, i)) k++;
     return (k ? tr('<span class="issue-badge" title="تنبيه">!</span>') : '') + (n ? T`<span class="star-badge" title="نجوم التميّز">${I.star}${n > 1 ? `<small>${ar(n)}</small>` : ''}</span>` : '');
   };
   const nameCell = (i) => `<td class="col-num sticky-a">${ar(i + 1)}</td><th class="col-name sticky-b" scope="row"><span class="name">${esc(model.names[i]) || '<span class="muted">—</span>'}</span>${stars(i)}</th>`;
@@ -995,11 +995,11 @@ function renderSidebar() {
 
   const d = model.data;
   let weeks = '';
-  for (let w = 1; w <= WEEKS; w++) {
+  for (let w = 1; w <= ALL_WEEKS; w++) {
     const rem = weekRemaining(d, w, s.n);
     const state = s.n && rem === 0 ? 'done' : rem < s.n ? 'part' : 'none';
     const active = ui.view === 'week' && ui.week === w;
-    weeks += `<button type="button" class="wk ${state}${active ? ' active' : ''}" data-week="${w}" aria-pressed="${active}" title="${state === 'done' ? tr('مكتمل') : state === 'part' ? T`متبقٍ ${ar(rem)}` : tr('لم يُرصد')}">${ar(w)}</button>`;
+    weeks += `<button type="button" class="wk ${state}${active ? ' active' : ''}${w > WEEKS ? ' extra' : ''}" data-week="${w}" aria-pressed="${active}" title="${state === 'done' ? tr('مكتمل') : state === 'part' ? T`متبقٍ ${ar(rem)}` : tr('لم يُرصد')}">${ar(w)}</button>`;
   }
   $('views').innerHTML = T`
     <span class="nav-title">طريقة العرض</span>
@@ -1019,7 +1019,7 @@ function renderToolbar() {
   else if (ui.view === 'week') {
     const meta = getWeekMeta(model.data, ui.week);
     title = T`الأسبوع ${ar(ui.week)}`;
-    sub = [meta.date ? `<span class="tb-chip">${I.calendar}<span data-meta="date">${esc(fmtDate(meta.date))}</span></span>` : '', meta.lesson ? `<span class="tb-lesson" data-meta="lesson">${esc(meta.lesson)}</span>` : ''].filter(Boolean).join('') || tr('<span class="muted">لم يُحدَّد التاريخ أو الدرس بعد</span>');
+    sub = [ui.week > WEEKS ? T`<span class="tb-chip extra">أسبوع إضافي — لا يدخل في المجموع</span>` : '', meta.date ? `<span class="tb-chip">${I.calendar}<span data-meta="date">${esc(fmtDate(meta.date))}</span></span>` : '', meta.lesson ? `<span class="tb-lesson" data-meta="lesson">${esc(meta.lesson)}</span>` : ''].filter(Boolean).join('') || tr('<span class="muted">لم يُحدَّد التاريخ أو الدرس بعد</span>');
   } else { title = tr('الدرجات النهائية'); sub = T`التقويم البنائي من ${ar(FORM_MAX)} + المشاريع والاختبار العملي = ${ar(TOTAL_MAX)}`; }
   const sorts = [['num', tr('الترتيب')], ['name', tr('الاسم')], ['total', tr('المجموع')]];
   const editBtn = canEdit() ? `<button type="button" class="btn ${ui.editing ? 'primary' : ''} edit-toggle" data-edit-toggle aria-pressed="${ui.editing}">${ui.editing ? I.check + ' إنهاء الرصد' : I.edit + ' وضع الرصد'}</button>` : '';
@@ -1099,11 +1099,12 @@ function studentDetail(i, big = false) {
   const crit = criteriaLabels();
   const fins = finalsMeta();
   let rows = '';
-  for (let w = 1; w <= WEEKS; w++) {
+  for (let w = 1; w <= ALL_WEEKS; w++) {
     const items = getItems(d, w, i);
+    if (w > WEEKS && !absentAt(d, w, i) && items.every((v) => v == null)) continue; // الأسبوع الإضافي يظهر إن رُصد فيه شيء
     const meta = getWeekMeta(d, w);
     rows += T`<tr><th scope="row"><span class="wk-n">أسبوع ${ar(w)}</span>${meta.date ? `<span class="wk-d">${esc(fmtDate(meta.date, true))}</span>` : ''}</th>
-      ${absentAt(d, w, i) ? T`<td class="c-absent" colspan="${items.length}">غائب</td>` : items.map((v, k) => cell(v, CONFIG.itemMax, '" data-k="w' + w + 'i' + k)).join('')}${totalCell(s.weeks[w - 1], 'w' + w + 't', WEEK_MAX)}</tr>`;
+      ${absentAt(d, w, i) ? T`<td class="c-absent" colspan="${items.length}">غائب</td>` : items.map((v, k) => cell(v, CONFIG.itemMax, '" data-k="w' + w + 'i' + k)).join('')}${totalCell(w > WEEKS ? weekTotal(d, w, i) : s.weeks[w - 1], 'w' + w + 't', WEEK_MAX)}</tr>`;
   }
   const tile = (label, v, max, k, strong = false) => T`<div class="tile${strong ? ' strong' : ''}${v != null && v >= max ? ' full' : ''}" data-k="${k}"><span class="tile-label">${esc(label)}</span><strong>${fmt(v)}</strong><span class="tile-max">من ${ar(max)}</span></div>`;
   const total = s.total;

@@ -332,29 +332,36 @@ function buildFinal({ names, data, info, infoRefs, n }) {
 }
 
 function buildAttendance({ names, data, info, infoRefs, n }) {
-  const ncols = 2 + WEEKS + 1; // م، الاسم، الأسابيع، عدد الغياب
+  // الأسابيع ١–١٠ دائمًا، والإضافية (١١–١٥) حتى آخر أسبوع إضافي رُصد فيه حضور أو غياب
+  let AW = WEEKS;
+  for (let w = WEEKS + 1; w <= WEEKS + (CONFIG.extraWeeks || 0); w++) {
+    for (let i = 0; i < n; i++) if (attendanceStatus(data, w, i)) { AW = w; break; }
+  }
+  const ncols = 2 + AW + 1; // م، الاسم، الأسابيع، عدد الغياب
   const sh = new Sheet(SHEET_NAMES[4], ncols);
   writeHeader(sh, 'كشف الحضور والغياب', info, infoRefs);
   const main = qs(SHEET_NAMES[0]);
   sh.str(1, 4, 'م', S.head); sh.merge(1, 4, 1, 7, S.head);
   sh.str(2, 4, 'اسم الطالب', S.head); sh.merge(2, 4, 2, 7, S.head);
-  for (let w = 1; w <= WEEKS; w++) {
+  for (let w = 1; w <= AW; w++) {
     const c = 2 + w;
     sh.str(c, 4, `الأسبوع ${toArabicDigits(w)}`, S.head); sh.merge(c, 4, c, 5, S.head);
     const src = `${main}!${ref(3 + (w - 1) * NCRIT, 5)}`;
-    sh.formula(c, 6, `IF(${src}="","",${src})`, clean(getWeekMeta(data, w).date || ''), S.headSmall);
+    // الإضافي ليس في الورقة الرسمية: تاريخه نص ثابت
+    if (w > WEEKS) sh.str(c, 6, clean(getWeekMeta(data, w).date || ''), S.headSmall);
+    else sh.formula(c, 6, `IF(${src}="","",${src})`, clean(getWeekMeta(data, w).date || ''), S.headSmall);
     sh.merge(c, 6, c, 7, S.headSmall);
   }
   const cc = ncols;
   sh.str(cc, 4, 'عدد أسابيع الغياب', S.head); sh.merge(cc, 4, cc, 7, S.head);
   studentCols(sh, names, n);
-  const rg = (r) => `${ref(3, r)}:${ref(2 + WEEKS, r)}`;
+  const rg = (r) => `${ref(3, r)}:${ref(2 + AW, r)}`;
   for (let i = 0; i < ROWS; i++) {
     const r = FIRST_ROW + i;
     const nameSrc = `${main}!B${r}`;
     sh.formula(2, r, `IF(${nameSrc}="","",${nameSrc})`, i < n ? clean(names[i] ?? '') : '', S.name);
     let count = 0;
-    for (let w = 1; w <= WEEKS; w++) {
+    for (let w = 1; w <= AW; w++) {
       const st = i < n ? attendanceStatus(data, w, i) : null;
       if (st === 'absent') { count++; sh.str(2 + w, r, MARK_ABSENT, S.num); }
       else if (st === 'present') sh.str(2 + w, r, MARK_PRESENT, S.num);
@@ -364,7 +371,7 @@ function buildAttendance({ names, data, info, infoRefs, n }) {
   }
   signatures(sh);
   sh.heights[4] = 20; sh.heights[5] = 20; sh.heights[6] = 20; sh.heights[7] = 20;
-  sh.cols = [[1, 1, 4.5], [2, 2, 32], [3, 2 + WEEKS, 9], [cc, cc, 12]];
+  sh.cols = [[1, 1, 4.5], [2, 2, 32], [3, 2 + AW, 9], [cc, cc, 12]];
   sh.freeze = [2, HEAD_ROWS];
   return sh;
 }

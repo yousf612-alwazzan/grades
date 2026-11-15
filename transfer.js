@@ -1,6 +1,6 @@
 // نقل الطلاب بين المعلمين (ملف نقل) أو بين صفين على نفس الجهاز. منطق صافٍ بلا DOM.
 import {
-  WEEKS, ITEMS, ITEM_MAX, FIN_MAX, MAX_STUDENTS,
+  ALL_WEEKS, ITEMS, ITEM_MAX, FIN_MAX, MAX_STUDENTS,
   getItems, getFin, getWeekMeta, emptyClassData, cleanName, nameKey, remapData, isAbsent, getNotes, noteShape, isStar,
 } from './grades-core.js';
 import { sanitizeScore, sanitizeNotes } from './store.js';
@@ -11,20 +11,20 @@ const clone = v => JSON.parse(JSON.stringify(v));
 export function buildTransfer({ classLabel, names, data, idxs, settings }) {
   const list = Array.isArray(idxs) ? idxs : names.map((_, i) => i);
   const weeksMeta = {};
-  for (let w = 1; w <= WEEKS; w++) {
+  for (let w = 1; w <= ALL_WEEKS; w++) {
     const m = getWeekMeta(data, w);
     if (m.date || m.lesson) weeksMeta[w] = m;
   }
   const students = list.filter(i => i >= 0 && i < names.length).map(i => {
     const weeks = {};
-    for (let w = 1; w <= WEEKS; w++) {
+    for (let w = 1; w <= ALL_WEEKS; w++) {
       const items = getItems(data, w, i);
       if (items.some(v => v !== null)) weeks[w] = items;
     }
     const abs = [];
-    for (let w = 1; w <= WEEKS; w++) if (isAbsent(data, w, i)) abs.push(w);
+    for (let w = 1; w <= ALL_WEEKS; w++) if (isAbsent(data, w, i)) abs.push(w);
     const star = [];
-    for (let w = 1; w <= WEEKS; w++) if (isStar(data, w, i)) star.push(w);
+    for (let w = 1; w <= ALL_WEEKS; w++) if (isStar(data, w, i)) star.push(w);
     return { name: names[i], weeks, fin: getFin(data, i), abs, star, notes: getNotes(data, i) };
   });
   return {
@@ -69,7 +69,7 @@ export function parseTransfer(textOrObj) {
   const weeksMeta = {};
   for (const [wk, m] of Object.entries(obj.weeksMeta || {})) {
     const n = Number(wk);
-    if (Number.isInteger(n) && n >= 1 && n <= WEEKS && m && typeof m === 'object') {
+    if (Number.isInteger(n) && n >= 1 && n <= ALL_WEEKS && m && typeof m === 'object') {
       weeksMeta[n] = { date: typeof m.date === 'string' ? m.date : '', lesson: typeof m.lesson === 'string' ? m.lesson : '' };
     }
   }
@@ -79,14 +79,14 @@ export function parseTransfer(textOrObj) {
       const weeks = {};
       for (const [wk, arr] of Object.entries(s.weeks || {})) {
         const n = Number(wk);
-        if (!Number.isInteger(n) || n < 1 || n > WEEKS || !Array.isArray(arr)) continue;
+        if (!Number.isInteger(n) || n < 1 || n > ALL_WEEKS || !Array.isArray(arr)) continue;
         weeks[n] = Array.from({ length: ITEMS }, (_, i) => sanitizeScore(arr[i], ITEM_MAX));
       }
       const fin = FIN_MAX.map((m, i) => sanitizeScore(Array.isArray(s.fin) ? s.fin[i] : null, m));
       const abs = [...new Set((Array.isArray(s.abs) ? s.abs : []).map(Number))]
-        .filter(n => Number.isInteger(n) && n >= 1 && n <= WEEKS).sort((a, b) => a - b);
+        .filter(n => Number.isInteger(n) && n >= 1 && n <= ALL_WEEKS).sort((a, b) => a - b);
       const star = [...new Set((Array.isArray(s.star) ? s.star : []).map(Number))]
-        .filter(n => Number.isInteger(n) && n >= 1 && n <= WEEKS).sort((a, b) => a - b);
+        .filter(n => Number.isInteger(n) && n >= 1 && n <= ALL_WEEKS).sort((a, b) => a - b);
       const notes = sanitizeNotes({ 0: s.notes })?.[0] || [];
       return { name: s.name.trim(), weeks, fin, abs, star, notes };
     });

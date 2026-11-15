@@ -1,7 +1,7 @@
 // التخزين المحلي (IndexedDB) والنسخ الاحتياطي.
 // لا يُلمس indexedDB عند الاستيراد، لذا يمكن استيراد الدوال الصافية من Node.
 import CONFIG from './config.js';
-import { WEEKS, ITEMS, ITEM_MAX, FIN_MAX, emptyClassData, parseScore, round2, NOTE_MAX_LEN, NOTES_PER_STUDENT, noteShape } from './grades-core.js';
+import { ALL_WEEKS, ITEMS, ITEM_MAX, FIN_MAX, emptyClassData, parseScore, round2, NOTE_MAX_LEN, NOTES_PER_STUDENT, noteShape } from './grades-core.js';
 import { T, tr } from './i18n.js';
 
 const DB_NAME = 'grades-followup';
@@ -161,7 +161,7 @@ export function sanitizeClassData(raw) {
   if (Array.isArray(weeks)) weeks = Object.fromEntries(weeks.map((w, i) => [String(i + 1), w]));
   for (const [wk, w] of Object.entries(weeks || {})) {
     const n = Number(wk);
-    if (!Number.isInteger(n) || n < 1 || n > WEEKS || !w || typeof w !== 'object') continue;
+    if (!Number.isInteger(n) || n < 1 || n > ALL_WEEKS || !w || typeof w !== 'object') continue;
     const s = {};
     for (const [idx, arr] of Object.entries(w.s || {})) {
       if (!/^\d+$/.test(idx) || !Array.isArray(arr)) continue;

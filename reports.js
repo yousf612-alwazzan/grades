@@ -8,7 +8,7 @@
 
 import CONFIG from './config.js';
 import {
-  WEEKS, ITEMS, ITEM_MAX, FIN_MAX, getItems, getWeekMeta, studentSummary, isAbsent, attendanceStatus,
+  WEEKS, ALL_WEEKS, weekTotal, ITEMS, ITEM_MAX, FIN_MAX, getItems, getWeekMeta, studentSummary, isAbsent, attendanceStatus,
   attendanceSummary, getNotes, toArabicDigits, fmt,
 } from './grades-core.js';
 import { T, tr, trCrit } from './i18n.js';
@@ -18,6 +18,12 @@ const HALF = Math.ceil(WEEKS / 2);                 // ٥
 const FORMATIVE_MAX = WEEK_MAX * 2;                // ٤٠
 const TOTAL_MAX = FORMATIVE_MAX + FIN_MAX.reduce((a, b) => a + b, 0); // ١٠٠
 const DASH = '—';
+// الأسابيع ١–١٠ دائمًا، والإضافية (١١–١٥) حتى آخر أسبوع إضافي رُصد فيه شيء
+function weeksShown(data, n) {
+  let last = WEEKS;
+  for (let w = WEEKS + 1; w <= ALL_WEEKS; w++) if (weekStarted(data, w, n)) last = w;
+  return Array.from({ length: last }, (_, k) => k + 1);
+}
 const ABS = tr('غ');
 const PRESENT = '✓';
 
@@ -117,7 +123,7 @@ export function gradesReportHTML({ classLabel = '', names = [], data, settings =
       const s = studentSummary(data, i);
       const cells = ws.map(w => {
         if (isAbsent(data, w, i)) return T`<td class="abs" colspan="${ITEMS}">غائب</td><td class="num tot abs-t">${ABS}</td>`;
-        return getItems(data, w, i).map(v => numCell(v, '', ITEM_MAX)).join('') + numCell(s.weeks[w - 1], 'tot', WEEK_MAX);
+        return getItems(data, w, i).map(v => numCell(v, '', ITEM_MAX)).join('') + numCell(w > WEEKS ? weekTotal(data, w, idx) : s.weeks[w - 1], 'tot', WEEK_MAX);
       }).join('');
       rows.push(`<tr><td class="num m">${ar(i + 1)}</td>${nameCell(names[i])}${cells}${numCell(P === 'p1' ? s.p1 : s.p2, 'strong', WEEK_MAX)}</tr>`);
     }
@@ -170,7 +176,7 @@ export function attendanceReportHTML({ classLabel = '', names = [], data, settin
   names = cleanNames(names);
   data = data || { weeks: {}, fin: {}, t: 0 };
   const sum = attendanceSummary(data, n);
-  const ws = []; for (let w = 1; w <= WEEKS; w++) ws.push(w);
+  const ws = weeksShown(data, n);
   const live = ws.map((w) => weekStarted(data, w, n));
   const head = T`<tr><th class="col-m">م</th><th class="col-name">اسم الطالب</th>${ws.map(w => weekHead(w, data, live[w - 1] ? '' : ' data-future="1"')).join('')}<th>عدد أسابيع الغياب</th><th>نسبة الحضور</th></tr>`;
   const perWeek = ws.map(() => 0);
@@ -195,7 +201,7 @@ export function attendanceReportHTML({ classLabel = '', names = [], data, settin
   for (let i = 0; i < n; i++) { absTotal += sum[i].count; if (sum[i].count) absStudents++; if (sum[i].count >= 2) many++; }
   const strip = n ? summaryStrip([
     [tr('عدد الطلاب'), ar(n)],
-    [tr('الأسابيع المرصودة'), T`${ar(live.filter(Boolean).length)} <small>من ${ar(WEEKS)}</small>`],
+    [tr('الأسابيع المرصودة'), T`${ar(live.filter(Boolean).length)} <small>من ${ar(ws.length)}</small>`],
     [tr('مرات الغياب'), ar(absTotal)],
     [tr('طلاب غابوا'), ar(absStudents)],
     [tr('غابوا أسبوعين أو أكثر'), ar(many), 'warn'],
@@ -217,9 +223,11 @@ export function studentReportHTML({ classLabel = '', names = [], data, settings 
   const crit = CONFIG.criteria.map(c => `<th>${esc(c.label)} ${of(ITEM_MAX)}</th>`).join('');
   const wrows = [];
   let absN = 0;
-  for (let w = 1; w <= WEEKS; w++) {
+  for (let w = 1; w <= ALL_WEEKS; w++) {
     const m = getWeekMeta(data, w);
     const absent = isAbsent(data, w, idx);
+    // الأسبوع الإضافي يظهر إن رُصد فيه شيء فقط
+    if (w > WEEKS && !absent && getItems(data, w, idx).every(v => v === null)) continue;
     if (absent) absN++;
     const items = absent
       ? T`<td class="abs" colspan="${ITEMS}">غائب</td><td class="num tot abs-t">${ABS}</td>`

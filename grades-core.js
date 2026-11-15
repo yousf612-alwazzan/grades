@@ -2,7 +2,11 @@
 import CONFIG from './config.js';
 import { T, tr, isEn } from './i18n.js';
 
-export const WEEKS = CONFIG.weeks;
+export const WEEKS = CONFIG.weeks;                        // الأسابيع التي تدخل في المجموع
+// أسابيع إضافية بعدها للرصد والمتابعة (الحضور والنجوم والملاحظات) — لا تدخل في الفترات ولا المجموع
+export const EXTRA_WEEKS = CONFIG.extraWeeks || 0;
+export const ALL_WEEKS = WEEKS + EXTRA_WEEKS;
+export const isExtraWeek = (w) => Number(w) > WEEKS;
 export const ITEMS = CONFIG.criteria.length;
 export const ITEM_MAX = CONFIG.itemMax;
 export const FIN_MAX = CONFIG.finals.map(f => f.max);
@@ -115,7 +119,7 @@ export function setAbsent(data, week, idx, on) {
 
 export function absenceCount(data, idx) {
   let c = 0;
-  for (let w = 1; w <= WEEKS; w++) if (isAbsent(data, w, idx)) c++;
+  for (let w = 1; w <= ALL_WEEKS; w++) if (isAbsent(data, w, idx)) c++;
   return c;
 }
 
@@ -137,7 +141,7 @@ export function attendanceSummary(data, n) {
   for (let i = 0; i < n; i++) {
     const absent = [];
     let present = 0;
-    for (let w = 1; w <= WEEKS; w++) {
+    for (let w = 1; w <= ALL_WEEKS; w++) {
       const st = attendanceStatus(data, w, i);
       if (st === 'absent') absent.push(w);
       else if (st === 'present') present++;
@@ -156,7 +160,7 @@ export const NOTES_PER_STUDENT = 200;
 export function noteShape(x) {
   const o = { t: x.t, text: x.text };
   const w = Number(x.w);
-  if (Number.isInteger(w) && w >= 1 && w <= WEEKS) o.w = w;
+  if (Number.isInteger(w) && w >= 1 && w <= ALL_WEEKS) o.w = w;
   if (x.issue === true) o.issue = true;
   return o;
 }
@@ -195,7 +199,7 @@ export function setStar(data, week, idx, on) {
 }
 export function starCount(data, idx) {
   let n = 0;
-  for (let w = 1; w <= WEEKS; w++) if (isStar(data, w, idx)) n++;
+  for (let w = 1; w <= ALL_WEEKS; w++) if (isStar(data, w, idx)) n++;
   return n;
 }
 
