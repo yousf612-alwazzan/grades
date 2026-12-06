@@ -125,6 +125,11 @@ function writeSession(s) {
   const { eph, ...rest } = s;
   try { (eph ? sessionStorage : localStorage).setItem(SESSION, JSON.stringify(rest)); } catch { /* */ }
 }
+export const saveSession = writeSession;
+/** قسم المعلم (الحاسوب، الرياضيات…): كل قسم له شعبه. يرجع {dept, role} أو null إن تعذّر. */
+export async function setDept(session, dept) {
+  try { const r = await api('/api/dept', { method: 'POST', token: session.token, body: { dept } }); return r.status === 200 ? r.j : null; } catch { return null; }
+}
 export function clearSession() {
   try { sessionStorage.removeItem(SESSION); } catch { /* */ }
   try { localStorage.removeItem(SESSION); } catch { /* */ }
@@ -162,7 +167,7 @@ export async function signIn({ user, password, invite = '', remember = true }) {
   if (r.status === 429) throw codeErr('locked');
   if (r.status === 403 && r.j.error === 'disabled') throw codeErr('disabled');
   if (r.status !== 200 || !r.j.token) throw codeErr(invite ? 'bad-invite' : 'wrong');
-  const session = { u, token: r.j.token, eph: !remember, mustChange: !!r.j.mustChange, role: r.j.role === 'head' ? 'head' : 'teacher', t: Date.now() };
+  const session = { u, token: r.j.token, eph: !remember, mustChange: !!r.j.mustChange, role: r.j.role === 'head' ? 'head' : 'teacher', dept: typeof r.j.dept === 'string' ? r.j.dept : '', t: Date.now() };
   if (remember) { try { localStorage.setItem('gfu-cloud-last', u); } catch { /* */ } }
   // المفتاح: في جلسة مؤقتة يبقى في هذا التبويب فقط؛ في الجوال يُحفظ في IndexedDB كمفتاح غير قابل للاستخراج
   if (!remember) session.k = toB64u(rawKey);
@@ -202,7 +207,7 @@ export async function changeAccount(sync, { user2, password }) {
   if (r.status === 401) throw codeErr('auth');
   if (r.status !== 200 || !r.j.token) throw codeErr('failed');
   sync.stop();
-  const session = { u: r.j.u, token: r.j.token, eph: !!s.eph, mustChange: false, role: s.role || 'teacher', t: s.t || Date.now() };
+  const session = { u: r.j.u, token: r.j.token, eph: !!s.eph, mustChange: false, role: s.role || 'teacher', dept: s.dept, t: s.t || Date.now() };
   if (s.eph) session.k = toB64u(rawKey);
   else { try { localStorage.setItem('gfu-cloud-last', r.j.u); } catch { /* */ } }
   writeSession(session);

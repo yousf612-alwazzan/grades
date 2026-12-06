@@ -8,10 +8,10 @@
 
 import CONFIG from './config.js';
 import {
-  WEEKS, ALL_WEEKS, weekTotal, ITEMS, ITEM_MAX, FIN_MAX, getItems, getWeekMeta, studentSummary, isAbsent, attendanceStatus,
+  WEEKS, ALL_WEEKS, weekTotal, isExtraWeek, ITEMS, ITEM_MAX, FIN_MAX, getItems, getWeekMeta, studentSummary, isAbsent, attendanceStatus,
   attendanceSummary, getNotes, toArabicDigits, fmt,
 } from './grades-core.js';
-import { T, tr, trCrit } from './i18n.js';
+import { T, tr, trCrit, isEn } from './i18n.js';
 
 const WEEK_MAX = ITEMS * ITEM_MAX;                 // ٢٠
 const HALF = Math.ceil(WEEKS / 2);                 // ٥
@@ -28,6 +28,8 @@ const ABS = tr('غ');
 const PRESENT = '✓';
 
 const ar = toArabicDigits;
+// اتجاه الكشف ولغته حسب لغة الواجهة (الإنجليزية LTR)
+const dirAttr = () => (isEn() ? 'dir="ltr" lang="en"' : 'dir="rtl" lang="ar"');
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -70,7 +72,7 @@ function footerBlock(date) {
 function weekHead(w, data, extra = '', short = false) {
   const raw = getWeekMeta(data, w).date;
   const d = short ? shortDate(raw) : weekDate(raw);
-  return T`<th class="wk"${extra}><span class="wk-n"><span class="wk-l">الأسبوع </span>${ar(w)}</span>${d ? `<span class="wk-d">${d}</span>` : ''}</th>`;
+  return T`<th class="r-wk"${extra}><span class="wk-n"><span class="wk-l">الأسبوع </span>${ar(w)}</span>${d ? `<span class="wk-d">${d}</span>` : ''}</th>`;
 }
 
 const cleanNames = names => (Array.isArray(names) ? names : []);
@@ -123,7 +125,7 @@ export function gradesReportHTML({ classLabel = '', names = [], data, settings =
       const s = studentSummary(data, i);
       const cells = ws.map(w => {
         if (isAbsent(data, w, i)) return T`<td class="abs" colspan="${ITEMS}">غائب</td><td class="num tot abs-t">${ABS}</td>`;
-        return getItems(data, w, i).map(v => numCell(v, '', ITEM_MAX)).join('') + numCell(w > WEEKS ? weekTotal(data, w, idx) : s.weeks[w - 1], 'tot', WEEK_MAX);
+        return getItems(data, w, i).map(v => numCell(v, '', ITEM_MAX)).join('') + numCell(w > WEEKS ? weekTotal(data, w, i) : s.weeks[w - 1], 'tot', WEEK_MAX);
       }).join('');
       rows.push(`<tr><td class="num m">${ar(i + 1)}</td>${nameCell(names[i])}${cells}${numCell(P === 'p1' ? s.p1 : s.p2, 'strong', WEEK_MAX)}</tr>`);
     }
@@ -161,7 +163,7 @@ export function gradesReportHTML({ classLabel = '', names = [], data, settings =
     P === 'all' || P === 'final' ? [tr('متوسط المجموع'), fmtAvg(avg(sums.map((x) => x.total)), TOTAL_MAX)] : null,
     P === 'p2' ? [tr('دون النصف'), ar(lowN('p2', WEEK_MAX)), 'warn'] : P === 'p1' ? [tr('دون النصف'), ar(lowN('p1', WEEK_MAX)), 'warn'] : [tr('دون النصف في المجموع'), ar(lowN('total', TOTAL_MAX)), 'warn'],
   ]) : '';
-  return `<div class="report report-grades report-${P}" dir="rtl" lang="ar">
+  return `<div class="report report-grades report-${P}" ${dirAttr()}>
 ${headerBlock({ title: T`كشف درجات الصف ${classLabel}`.trim(), subtitle: sub, classLabel, settings })}
 ${strip}
 <table class="r-table"><thead>${head}</thead><tbody>${rows.join('')}</tbody></table>
@@ -206,7 +208,7 @@ export function attendanceReportHTML({ classLabel = '', names = [], data, settin
     [tr('طلاب غابوا'), ar(absStudents)],
     [tr('غابوا أسبوعين أو أكثر'), ar(many), 'warn'],
   ]) : '';
-  return T`<div class="report report-attendance" dir="rtl" lang="ar">
+  return T`<div class="report report-attendance" ${dirAttr()}>
 ${headerBlock({ title: tr('كشف الحضور والغياب'), subtitle: classLabel ? T`الصف ${classLabel}` : '', classLabel, settings })}
 ${strip}
 <table class="r-table"><thead>${head}</thead><tbody>${rows.join('')}</tbody></table>
@@ -220,32 +222,36 @@ export function studentReportHTML({ classLabel = '', names = [], data, settings 
   names = cleanNames(names);
   data = data || { weeks: {}, fin: {}, t: 0 };
   const s = studentSummary(data, idx);
-  const crit = CONFIG.criteria.map(c => `<th>${esc(c.label)} ${of(ITEM_MAX)}</th>`).join('');
+  const crit = CONFIG.criteria.map(c => `<th>${esc(trCrit(c.label))} ${of(ITEM_MAX)}</th>`).join('');
   const wrows = [];
   let absN = 0;
+  let extraShown = false;
   for (let w = 1; w <= ALL_WEEKS; w++) {
     const m = getWeekMeta(data, w);
     const absent = isAbsent(data, w, idx);
     // الأسبوع الإضافي يظهر إن رُصد فيه شيء فقط
     if (w > WEEKS && !absent && getItems(data, w, idx).every(v => v === null)) continue;
     if (absent) absN++;
+    const extra = isExtraWeek(w);
+    if (extra) extraShown = true;
+    // الإضافي: مجموعه من بنوده (لا يدخل في الفترات ولا المجموع)
     const items = absent
       ? T`<td class="abs" colspan="${ITEMS}">غائب</td><td class="num tot abs-t">${ABS}</td>`
-      : getItems(data, w, idx).map(v => numCell(v, '', ITEM_MAX)).join('') + numCell(s.weeks[w - 1], 'tot', WEEK_MAX);
-    wrows.push(`<tr><td class="num">${ar(w)}</td><td class="num">${weekDate(m.date) || DASH}</td><td class="lesson">${m.lesson ? esc(m.lesson) : DASH}</td>${items}</tr>`);
+      : getItems(data, w, idx).map(v => numCell(v, '', ITEM_MAX)).join('') + numCell(extra ? weekTotal(data, w, idx) : s.weeks[w - 1], 'tot', WEEK_MAX);
+    wrows.push(`<tr><td class="num">${ar(w)}${extra ? '*' : ''}</td><td class="num">${weekDate(m.date) || DASH}</td><td class="lesson">${m.lesson ? esc(m.lesson) : DASH}</td>${items}</tr>`);
   }
-  const fins = CONFIG.finals.map((f, i) => `<tr><th>${esc(f.label)}</th><td class="num">${fmt(s.fin[i])} ${of(f.max)}</td></tr>`).join('');
+  const fins = CONFIG.finals.map((f, i) => `<tr><th>${esc(trCrit(f.label))}</th><td class="num">${fmt(s.fin[i])} ${of(f.max)}</td></tr>`).join('');
   const notes = getNotes(data, idx);
   const notesHtml = notes.length
-    ? `<ul class="notes">${notes.map(x => `<li><span class="note-d">${dateText(new Date(x.t))}</span> ${esc(x.text)}</li>`).join('')}</ul>`
+    ? `<ul class="r-notes">${notes.map(x => `<li><span class="note-d">${dateText(new Date(x.t))}</span> ${esc(x.text)}</li>`).join('')}</ul>`
     : tr('<p class="muted">لا توجد ملاحظات.</p>');
-  return T`<div class="report report-student" dir="rtl" lang="ar">
+  return T`<div class="report report-student" ${dirAttr()}>
 ${headerBlock({ title: tr('تقرير متابعة طالب'), subtitle: T`الطالب: ${names[idx] ?? ''}`, classLabel, settings })}
 <div class="st-grid">
 <section class="st-weeks"><h2>درجات الأسابيع</h2>
-<table class="r-table"><thead><tr><th>الأسبوع</th><th>التاريخ</th><th>الدرس</th>${crit}<th>المجموع ${of(WEEK_MAX)}</th></tr></thead><tbody>${wrows.join('')}</tbody></table></section>
+<table class="r-table"><thead><tr><th>الأسبوع</th><th>التاريخ</th><th>الدرس</th>${crit}<th>المجموع ${of(WEEK_MAX)}</th></tr></thead><tbody>${wrows.join('')}</tbody></table>${extraShown ? `<p class="r-legend">* ${tr('أسبوع إضافي — لا يدخل في المجموع')}</p>` : ''}</section>
 <section class="st-side"><h2>الملخص</h2>
-<table class="r-table kv"><tbody>
+<table class="r-table r-kv"><tbody>
 <tr><th>الفترة الأولى</th><td class="num">${fmt(s.p1)} ${of(WEEK_MAX)}</td></tr>
 <tr><th>الفترة الثانية</th><td class="num">${fmt(s.p2)} ${of(WEEK_MAX)}</td></tr>
 <tr><th>التقويم البنائي</th><td class="num">${fmt(s.formative)} ${of(FORMATIVE_MAX)}</td></tr>
@@ -278,13 +284,13 @@ export function deptReportHTML({ sections = [], settings = {}, date } = {}) {
     [tr('عدد الشعب'), ar(sections.length)],
     [tr('المعلمون'), ar(new Set(sections.map((x) => x.teacher).filter(Boolean)).size)],
     [tr('متوسط الرصد'), T`${ar(all.length ? Math.round(all.reduce((a, x) => a + x.pr, 0) / all.length) : 0)}%`],
-    [tr('شعب رصدها أقل من ٣٠٪'), ar(sections.filter((x) => x.pr < 30).length), 'warn'],
+    [tr('شعب رصدها أقل من 30%'), ar(sections.filter((x) => x.pr < 30).length), 'warn'],
   ]);
-  return T`<div class="report report-dept" dir="rtl" lang="ar">
+  return T`<div class="report report-dept" ${dirAttr()}>
 ${headerBlock({ title: tr('تقرير القسم'), subtitle: tr('متابعة الرصد في كل الشعب'), classLabel: '', settings })}
 ${strip}
 <table class="r-table"><thead><tr><th class="col-m">م</th><th>الشعبة</th><th>المعلم</th><th>الطلاب</th><th>الأسابيع المرصودة</th><th>نسبة الرصد</th><th>متوسط الفترة الأولى ${of(WEEK_MAX)}</th><th>متوسط الفترة الثانية ${of(WEEK_MAX)}</th><th>متوسط المجموع ${of(TOTAL_MAX)}</th><th>دون النصف (الفترة الأولى)</th><th>مرات الغياب</th></tr></thead><tbody>${rows.join('')}</tbody></table>
-<p class="r-legend"><span class="lg-low">ملوّن</span> = يحتاج متابعة (رصد أقل من ٣٠٪ أو طلاب دون النصف)</p>
+<p class="r-legend"><span class="lg-low">ملوّن</span> = يحتاج متابعة (رصد أقل من 30% أو طلاب دون النصف)</p>
 ${footerBlock(date)}
 </div>`;
 }
@@ -295,7 +301,7 @@ export function certificateHTML({ classLabel = '', name = '', reason = '', setti
   const st = settings || {};
   const org = [tr('دولة الكويت'), tr('وزارة التربية'), st.school ? String(st.school) : ''].filter(Boolean).map((x) => esc(x)).join(' — ');
   const cls = [classLabel ? T`الصف ${esc(classLabel)}` : '', st.subject ? T`مادة ${esc(st.subject)}` : ''].filter(Boolean).join(' — ');
-  return T`<div class="report report-cert" dir="rtl" lang="ar"><div class="cert-frame">
+  return T`<div class="report report-cert" ${dirAttr()}><div class="cert-frame">
   <div class="cert-org">${org}</div>
   <div class="cert-badge" aria-hidden="true">🏆</div>
   <h1 class="cert-title">شهادة تقدير</h1>
@@ -314,6 +320,7 @@ export function reportTitle(kind, classLabel = '') {
   return label ? `${t}_${label}` : t;
 }
 
+// أسماء الأصناف هنا تبدأ غالبًا بـ r- حتى لا تتصادم مع app.css (مثل .wk و.kv و.notes في الواجهة)
 export const REPORT_CSS = `
 .report-cert { page: cert; }
 @page cert { size: A4 landscape; margin: 10mm; @bottom-center { content: none; } }
@@ -331,7 +338,7 @@ export const REPORT_CSS = `
 .report .cert-sigs > div { display: grid; gap: 2mm; min-width: 50mm; }
 .report .cert-sigs b { border-top: 1pt solid #000; padding-top: 2mm; font-weight: 700; }
 #print-root { display: none; }
-@page { size: A4 landscape; margin: 9mm 9mm 11mm; @bottom-center { content: "صفحة " counter(page) " من " counter(pages); font: 8pt 'Cairo', sans-serif; color: #555; } }
+@page { size: A4 landscape; margin: 9mm 9mm 11mm; @bottom-center { content: "${tr('صفحة')} " counter(page) " ${tr('من')} " counter(pages); font: 8pt 'Cairo', sans-serif; color: #555; } }
 @media print {
   html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; }
   body > *:not(#print-root) { display: none !important; }
@@ -339,6 +346,7 @@ export const REPORT_CSS = `
 }
 .report { font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif; color: #000; background: #fff; direction: rtl;
   font-size: 10pt; line-height: 1.35; width: 100%; box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.report[dir="ltr"] { direction: ltr; }
 .report + .report { break-before: page; page-break-before: always; }
 .report *, .report *::before, .report *::after { box-sizing: border-box; }
 .report .r-head { display: grid; grid-template-columns: 1fr 1.4fr 1fr; align-items: center; gap: 6mm;
@@ -355,7 +363,7 @@ export const REPORT_CSS = `
 .report .r-table tr { break-inside: avoid; page-break-inside: avoid; }
 .report .r-table th, .report .r-table td { border: 0.6pt solid #555; padding: 0.9mm 1mm; text-align: center; vertical-align: middle; }
 .report .r-table th { background: #dfe5ee; color: #0b1f3a; font-weight: 800; font-size: 8.5pt; line-height: 1.25; border-color: #444; }
-.report .r-table td.name { text-align: start; font-weight: 700; padding-inline-start: 2mm; line-height: 1.25; font-size: 9.5pt; white-space: nowrap; }
+.report .r-table td.name { text-align: start; font-weight: 700; padding-inline-start: 2mm; line-height: 1.25; font-size: 9.5pt; white-space: normal; }
 .report .r-table td.num { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 9.5pt; font-weight: 600; }
 .report .r-table td.nil { color: #9a9a9a; font-weight: 400; }
 .report .r-table td.low { background: #fde3e3 !important; color: #a1121b; font-weight: 800; }
@@ -381,8 +389,8 @@ export const REPORT_CSS = `
 .report .col-name { min-width: 46mm; }
 .report.report-all .col-name, .report.report-p1 .col-name, .report.report-p2 .col-name { min-width: 36mm; }
 .report.report-all .r-table th { font-size: 8pt; }
-.report th.wk .wk-n { display: block; }
-.report th.wk .wk-d { display: block; font-weight: 400; font-size: 7.5pt; white-space: nowrap; }
+.report th.r-wk .wk-n { display: block; }
+.report th.r-wk .wk-d { display: block; font-weight: 400; font-size: 7.5pt; white-space: nowrap; }
 .report th.crit { font-size: 7.5pt; font-weight: 600; padding: 0.4mm 0.3mm; }
 .report th.crit.tot { background: #d6d6d6; }
 .report .max { font-weight: 400; font-size: 0.85em; white-space: nowrap; }
@@ -400,12 +408,12 @@ export const REPORT_CSS = `
 .report h2 { font-size: 11pt; margin: 0 0 1.5mm; }
 .report .st-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 6mm; align-items: start; }
 .report .st-weeks td.lesson { text-align: start; max-width: 50mm; overflow-wrap: anywhere; }
-.report .kv th { text-align: start; width: 45%; }
-.report .kv td { text-align: start; }
-.report .kv .strong-row th, .report .kv .strong-row td { font-weight: 800; background: #e6e6e6; }
-.report .st-side h2 + .notes, .report .st-side .r-table + h2 { margin-top: 4mm; }
-.report .notes { margin: 0; padding: 0; list-style: none; font-size: 9pt; }
-.report .notes li { border-bottom: 0.5pt dotted #777; padding: 1mm 0; break-inside: avoid; overflow-wrap: anywhere; }
+.report .r-kv th { text-align: start; width: 45%; }
+.report .r-kv td { text-align: start; }
+.report .r-kv .strong-row th, .report .r-kv .strong-row td { font-weight: 800; background: #e6e6e6; }
+.report .st-side h2 + .r-notes, .report .st-side .r-table + h2 { margin-top: 4mm; }
+.report .r-notes { margin: 0; padding: 0; list-style: none; font-size: 9pt; }
+.report .r-notes li { border-bottom: 0.5pt dotted #777; padding: 1mm 0; break-inside: avoid; overflow-wrap: anywhere; }
 .report .note-d { font-weight: 700; margin-inline-end: 1.5mm; white-space: nowrap; }
 .report .muted { color: #444; font-size: 9pt; }
 /* طباعة طولية (مثل الجوال): ترويسات مختصرة وخط أصغر حتى يبقى الجدول واضحًا في عرض الصفحة */

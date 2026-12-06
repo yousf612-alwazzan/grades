@@ -62,7 +62,8 @@ function esc(s) {
   return clean(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
-const numStr = (v) => String(v);
+// ١٥ رقمًا معنويًا كما يعرض Excel: يزيل ضجيج الكسور العشرية (30.599999999999998 ← 30.6) من القيم المحسوبة مسبقًا
+const numStr = (v) => String(Number(v.toPrecision(15)));
 
 // ───────────── ورقة ─────────────
 class Sheet {

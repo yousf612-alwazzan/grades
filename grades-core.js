@@ -1,6 +1,6 @@
 // منطق الدرجات الصافي: بلا DOM، قابل للاستيراد من Node للاختبارات.
 import CONFIG from './config.js';
-import { T, tr, isEn } from './i18n.js';
+import { T, tr, trCrit, isEn } from './i18n.js';
 
 export const WEEKS = CONFIG.weeks;                        // الأسابيع التي تدخل في المجموع
 // أسابيع إضافية بعدها للرصد والمتابعة (الحضور والنجوم والملاحظات) — لا تدخل في الفترات ولا المجموع
@@ -343,14 +343,18 @@ export function progress(data, n) {
 export function studentCardText({ name, classLabel, subject, teacher, data, idx }) {
   const s = studentSummary(data, idx);
   const weekParts = [];
-  s.weeks.forEach((t, i) => { if (t !== null) weekParts.push(T`أسبوع ${toArabicDigits(i + 1)}: ${fmt(t)}`); });
+  // الغائب درجته صفر — نوضّح أنه غياب حتى لا يُفهم الصفر تقصيرًا
+  s.weeks.forEach((t, i) => {
+    if (t === null) return;
+    weekParts.push(isAbsent(data, i + 1, idx) ? T`أسبوع ${toArabicDigits(i + 1)}: ${fmt(t)} (غائب)` : T`أسبوع ${toArabicDigits(i + 1)}: ${fmt(t)}`);
+  });
   const of = m => T`من ${toArabicDigits(m)}`;
   const lines = [
     T`الطالب: ${name}`,
     subject ? T`الصف: ${classLabel} · ${subject}` : T`الصف: ${classLabel}`,
     T`درجات الأسابيع (${of(WEEK_MAX)}): ${weekParts.length ? weekParts.join(tr('، ')) : tr('لا توجد بعد')}`,
     T`الفترة الأولى: ${fmt(s.p1)} ${of(WEEK_MAX)} / الفترة الثانية: ${fmt(s.p2)} ${of(WEEK_MAX)} / التقويم البنائي: ${fmt(s.formative)} ${of(FORMATIVE_MAX)}`,
-    CONFIG.finals.map((f, i) => `${f.label}: ${fmt(s.fin[i])} ${of(f.max)}`).join(' / '),
+    CONFIG.finals.map((f, i) => `${trCrit(f.label)}: ${fmt(s.fin[i])} ${of(f.max)}`).join(' / '),
     s.total === null ? tr('المجموع النهائي: لم يكتمل بعد') : T`المجموع النهائي: ${fmt(s.total)} ${of(TOTAL_MAX)}`,
   ];
   if (teacher) lines.push(T`المعلم: ${teacher}`);

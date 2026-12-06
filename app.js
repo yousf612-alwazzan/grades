@@ -218,7 +218,9 @@ const shareHost = {
     const prev = S.share[k];
     // صاحب الشعبة: أول معلم يأخذها (محجوزة له). رئيس القسم يعدّل بلا أن يصبح صاحبها، ولا يأخذها معلم آخر
     const mine = { u: meU(), name: meName() };
-    const owner = C.role === 'head' ? (prev && prev.owner) || null : (!prev || !prev.owner || !prev.owner.u || prev.owner.u === meU() ? mine : prev.owner);
+    const owner = C.role === 'head' ? (prev && prev.owner) || null
+      : C.leaving ? (prev && prev.owner && prev.owner.u !== meU() ? prev.owner : null) // انتقل لقسم آخر: يحرر شعبه هنا
+        : (!prev || !prev.owner || !prev.owner.u || prev.owner.u === meU() ? mine : prev.owner);
     return { label: c.label, names: c.names.slice(), data: JSON.parse(JSON.stringify(S.grades[c.id])), owner, ...(prev && prev.moved ? { moved: prev.moved } : {}) };
   },
   async apply(k, v, meta = {}) {
@@ -416,7 +418,7 @@ function shareTouchClass(id) { const c = cls(id); const k = c && secKey(c); if (
 function shareTouchAll() { registerStaff(); shareTouchAllSecs(); }
 function shareTouchAllSecs() { if (C.share) for (const k of shareOwn().keys()) C.share.touch(k); }
 async function startShare() {
-  if (!C.session || C.share || C.shareStarting || !S.meta.schoolCode) return;
+  if (!C.session || C.share || C.shareStarting || !S.meta.schoolCode || !C.dept) return; // بلا قسم: لا شعب حتى يختاره
   C.shareStarting = true; // مرة واحدة فقط (قد تُطلب من أكثر من مكان في نفس اللحظة)
   try { await startShareNow(); } finally { C.shareStarting = false; }
 }
@@ -424,6 +426,11 @@ async function startShareNow() {
   let key;
   try { key = await cloud.deriveSchoolKey(S.meta.schoolCode); } catch { return; }
   if (!C.session || C.share) return;
+  // نسخة الشعب المحفوظة على الجهاز لقسم آخر (المعلم غيّر قسمه): نبدأ من جديد بشعب القسم الحالي.
+  // قبل الأقسام كان كل شيء للحاسوب، فالنسخة القديمة بلا قسم = الحاسوب.
+  const cachedDept = S.meta.shareDept === undefined ? 'cs' : S.meta.shareDept;
+  if (cachedDept !== C.dept) await resetShareCache();
+  else if (S.meta.shareDept === undefined) { S.meta.shareDept = C.dept; if (!C.session.eph) await localStore.setMeta('shareDept', C.dept).catch(() => {}); }
   if (!S.share || !Object.keys(S.share).length) S.share = (C.session.eph ? null : S.meta.shareCache) || {};
   if (!S.sdocs || !Object.keys(S.sdocs).length) S.sdocs = (C.session.eph ? null : S.meta.sdocsCache) || {};
   if (!S.pend || !Object.keys(S.pend).length) S.pend = (C.session.eph ? null : S.meta.sharePend) || {};
@@ -434,6 +441,64 @@ async function startShareNow() {
   softRender();
 }
 function stopShare() { if (C.share) { C.share.stop(); C.share = null; } }
+// يحفظ تحديث الجلسة (القسم/الدور) فقط إن كانت هي المحفوظة الآن — لا نكتب فوق جلسة أحدث (بعد تغيير كلمة السر مثلًا) برمز قديم
+function keepSession(session) { const cur = cloud.readSession(); if (cur && cur.token === session.token) cloud.saveSession(session); }
+async function resetShareCache() {
+  S.share = {}; S.sdocs = {}; S.pend = {}; C.shareMem = null; C.presence = [];
+  for (const k of ['shareCache', 'sdocsCache', 'sharePend']) S.meta[k] = null;
+  S.meta.shareDept = C.dept;
+  if (C.session && C.session.eph) return;
+  for (const k of ['shareCache', 'sdocsCache', 'sharePend', 'shareSync']) await localStore.setMeta(k, null).catch(() => {});
+  await localStore.setMeta('shareDept', C.dept).catch(() => {});
+}
+// ===== القسم: كل قسم له شعبه (نفس الفصل يأخذه معلم من كل قسم) =====
+const deptName = (id) => { const d = CONFIG.departments.find((x) => x.id === id); return d ? (lang() === 'en' ? d.en : d.ar) : ''; };
+function askDept() { if (C.session && C.dept === '' && !REMOTE && !hasSheet()) openDeptSheet(true); }
+/** يغيّر القسم: يحرر شعبه في القسم القديم (إن أمكن)، ثم يبدأ شعب القسم الجديد. false = بلا إنترنت. */
+async function changeDept(id) {
+  const old = C.dept;
+  if (old && C.share) {
+    C.leaving = true;
+    if (C.role !== 'head') shareTouchAllSecs();
+    const st = { ...(S.sdocs['dept:staff'] || {}) }; delete st[meU()]; sdocTouch('dept:staff', st);
+    await C.share.settle(8000).catch(() => false);
+    C.leaving = false;
+  }
+  const r = await cloud.setDept(C.session, id);
+  if (!r) { if (old) { stopShare(); startShare().catch(() => {}); } return false; }
+  stopShare();
+  C.dept = id; C.session.dept = id;
+  if (r.role) { C.role = r.role === 'head' ? 'head' : 'teacher'; C.session.role = C.role; }
+  cloud.saveSession(C.session);
+  // المادة: تتبع القسم إن كانت فارغة أو اسم قسم (لا نغيّر مادة كتبها المعلم بنفسه)
+  const known = [...CONFIG.departments.flatMap((d) => [d.ar, d.en]), ...Object.values(CONFIG.defaultSubject)];
+  if (!S.settings.subject || known.includes(S.settings.subject)) { S.settings.subject = deptName(id); await store.saveSettings(S.settings); }
+  await startShare();
+  return true;
+}
+function openDeptSheet(first = false) {
+  if (!C.session) return;
+  const cur = C.dept || '';
+  const sh = openSheet(T`<h2>${icon('users')} ${first ? tr('اختر قسمك') : tr('القسم')}</h2>
+    <p class="hint">كل قسم له شعبه: نفس الفصل يأخذه معلم واحد من كل قسم، ورئيس القسم يتابع شعب قسمه. تقدر تغيّره بعدين من الإعدادات.</p>
+    <div class="list dept-pick" style="max-height:56vh;overflow:auto">${CONFIG.departments.map((d) => `<button type="button" class="list-item" data-dept="${d.id}" aria-pressed="${d.id === cur}"><span class="grow"><strong>${esc(deptName(d.id))}</strong></span>${d.id === cur ? icon('check') : ''}</button>`).join('')}</div>
+    <p class="field-error" role="alert" hidden></p>`, { label: tr('القسم') });
+  let busy = false;
+  sh.sheet.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-dept]');
+    if (!b || busy) return;
+    const id = b.dataset.dept;
+    if (id === C.dept) { sh.close(); return; }
+    if (C.dept && !(await confirmDialog({ title: T`تغيير قسمك إلى «${deptName(id)}»؟`, text: tr('شعبك المحجوزة في قسمك الحالي تصير متاحة لغيرك، وتظهر لك شعب القسم الجديد. درجاتك على جهازك ما تتأثر.'), ok: tr('تغيير') }))) return;
+    busy = true; b.disabled = true;
+    const ok = await changeDept(id);
+    busy = false; b.disabled = false;
+    if (!ok) { const err = sh.sheet.querySelector('.field-error'); err.textContent = tr('لا يوجد اتصال بالإنترنت. حاول مرة ثانية.'); err.hidden = false; return; }
+    sh.close();
+    toast(T`قسمك: ${deptName(id)} ✓`);
+    render();
+  });
+}
 function openSchoolCodeSheet() {
   const sh = openSheet(T`<h2>${icon('lock')} رمز المدرسة</h2>
     <p class="hint">اكتبه مرة واحدة فقط. بيانات كل شعبة تُحفظ مشفّرة بهذا الرمز، فلو تغيّر معلم الشعبة يجدها المعلم الجديد كاملة، ويتابعها رئيس القسم.</p>
@@ -488,6 +553,8 @@ function paintCloud() {
 async function startCloud(session, key) {
   C.session = session;
   C.role = session.role === 'head' ? 'head' : 'teacher';
+  C.dept = typeof session.dept === 'string' ? session.dept : undefined; // undefined: جلسة قبل الأقسام — نعرفه من الخادم
+  if (document.querySelector('.gate')) render(); // شاشة الدخول ظاهرة (رسمت قبل ما تبدأ الجلسة): نشيلها
   if (!key) {
     try {
       key = session.eph ? await cloud.importKey(Uint8Array.from(atob(String(session.k || '').replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(session.k || '').length + 3) % 4)), (c) => c.charCodeAt(0)))
@@ -518,15 +585,68 @@ async function startCloud(session, key) {
   try { await startP; } finally { if (C.loading) { C.loading = false; render(); } }
   loadSchoolRoster().catch(() => {});
   loadTimetable().catch(() => {});
-  cloud.fetchMe(session).then((me) => {
-    if (!me) return;
-    const rs = !!me.resetter;
-    if ((me.role && me.role !== C.role) || rs !== !!C.resetter) { if (me.role) C.role = me.role; C.resetter = rs; render(); }
+  cloud.fetchMe(session).then(async (me) => {
+    if (C.session !== session) return;
+    let again = false;
+    if (me && typeof me.dept === 'string' && me.dept !== C.dept) { // القسم تغيّر من جهاز ثاني (أو جلسة قديمة)
+      if (C.dept !== undefined && C.share) { stopShare(); again = true; }
+      C.dept = me.dept; session.dept = me.dept; keepSession(session);
+    }
+    if (C.dept === undefined) C.dept = 'cs'; // بلا إنترنت وجلسة قديمة: كل الحسابات قبل الأقسام للحاسوب
+    if (me) {
+      const rs = !!me.resetter;
+      if ((me.role && me.role !== C.role) || rs !== !!C.resetter) { if (me.role) { C.role = me.role; session.role = me.role; keepSession(session); } C.resetter = rs; render(); }
+    }
+    if (again || !C.share) await startShare().catch(() => {});
+    if (C.dept === '') { render(); if (!session.mustChange) askDept(); }
   }).catch(() => {});
-  startShare().catch(() => {});
+  if (C.dept) startShare().catch(() => {});
   if (session.mustChange && C.sync && !hasSheet() && !document.querySelector('[data-acform]')) openAccountSheet(true);
 }
-function cloudLeftMs() { return C.session && DESK_WEB ? Math.max(0, (Number(C.session.t) || Date.now()) + DESK_SESSION_MS - Date.now()) : Infinity; }
+// ===== الخروج التلقائي على الكمبيوتر =====
+// دخل وقت حصته (من جدوله): يخرج مع نهاية الحصة — تطلع له نافذة «خروج الآن / تمديد ١٥ دقيقة»، وبلا رد خلال ٣٠ ثانية يخرج.
+// التمديد مرة واحدة، وبعدها خروج إجباري. دخل خارج حصته: ساعة ونصف كالعادة.
+const LESSON_EXTEND_MS = 15 * 60 * 1000;
+const LESSON_ANSWER_S = 30;
+const LESSON_EARLY_MS = 10 * 60 * 1000; // الدخول قبل بداية الحصة بعشر دقائق يُحسب لها
+function loginLesson() {
+  const t0 = Number(C.session && C.session.t) || 0;
+  if (!t0) return null;
+  const d = new Date(t0);
+  const at = (hm) => { const [h, m] = String(hm).split(':').map(Number); const x = new Date(d); x.setHours(h, m, 0, 0); return x.getTime(); };
+  for (const e of allEntries()) {
+    if (e.day !== d.getDay() || e.kind === 'meeting' || !e.time) continue;
+    const s = at(e.time);
+    const end = e.end ? at(e.end) : e.period && CONFIG.bells[e.period - 1] ? at(CONFIG.bells[e.period - 1][1]) : s + 45 * 60 * 1000;
+    if (t0 >= s - LESSON_EARLY_MS && t0 < end) return { end, label: entryLabel(e) };
+  }
+  return null;
+}
+function deskDeadline() {
+  const l = loginLesson();
+  if (l) return { at: l.end + (C.session.ext ? LESSON_EXTEND_MS : 0), lesson: l };
+  return { at: (Number(C.session.t) || Date.now()) + DESK_SESSION_MS, lesson: null };
+}
+function cloudLeftMs() { return C.session && DESK_WEB ? Math.max(0, deskDeadline().at - Date.now()) : Infinity; }
+function askLessonEnd(label) {
+  let n = LESSON_ANSWER_S; let done = false;
+  const s = openSheet(T`<div class="lesson-end" data-testid="lesson-end">
+      <h2>انتهت الحصة${label ? ` — ${esc(label)}` : ''}</h2>
+      <p>تبي تخرج من حسابك الحين، أو تمدد ربع ساعة تكمل فيها الرصد؟ تعديلاتك كلها محفوظة.</p>
+      <p class="le-count">تخرج تلقائيًا بعد <b class="num" data-le-n>${ar(n)}</b> ثانية</p>
+      <div class="actions"><button type="button" class="btn" data-le="ext">${icon('plus')} تمديد ١٥ دقيقة</button><button type="button" class="btn primary" data-le="out" autofocus>${icon('logout')} خروج الآن</button></div>
+    </div>`, { label: tr('انتهت الحصة') });
+  const finish = (choice) => {
+    if (done) return; done = true; clearInterval(tick);
+    if (choice === 'ext') {
+      C.session.ext = true; cloud.saveSession(C.session); warned5 = false;
+      s.close(); toast(tr('تم التمديد ربع ساعة ✓ — بعدها تخرج تلقائيًا.'), { ms: 6000 });
+    } else { s.close(); cloudLogout(true); }
+  };
+  // بلا رد (حتى لو أُغلقت النافذة): خروج بعد ٣٠ ثانية
+  const tick = setInterval(() => { n--; const el = s.sheet.querySelector('[data-le-n]'); if (el) el.textContent = ar(Math.max(0, n)); if (n <= 0) finish('out'); }, 1000);
+  s.sheet.addEventListener('click', (e) => { const b = e.target.closest('[data-le]'); if (b) finish(b.dataset.le); });
+}
 function fmtLeft(ms) {
   const sec = Math.ceil(ms / 1000);
   const h = Math.floor(sec / 3600); const m = Math.floor((sec % 3600) / 60); const x = sec % 60;
@@ -535,10 +655,17 @@ function fmtLeft(ms) {
 let warned5 = false;
 setInterval(() => {
   if (!C.session || !DESK_WEB) return;
-  const left = cloudLeftMs();
+  const dl = deskDeadline();
+  const left = Math.max(0, dl.at - Date.now());
+  const ask = dl.lesson && !C.session.ext; // نهاية الحصة: نسأله (خروج أو تمديد) بدل الخروج مباشرة
   document.querySelectorAll('[data-cloud-timer]').forEach((el) => { el.textContent = fmtLeft(left); el.classList.toggle('soon', left < 5 * 60 * 1000); });
-  if (left < 5 * 60 * 1000 && left > 0 && !warned5) { warned5 = true; toast(tr('باقي ٥ دقائق وتخرج من حسابك تلقائيًا — تعديلاتك محفوظة.'), { ms: 8000 }); }
-  if (left <= 0) cloudLogout(true);
+  if (left < 5 * 60 * 1000 && left > 0 && !warned5) {
+    warned5 = true;
+    toast(ask ? tr('حصتك تخلص بعد ٥ دقائق — بعدها تختار: خروج أو تمديد ربع ساعة.') : tr('باقي ٥ دقائق وتخرج من حسابك تلقائيًا — تعديلاتك محفوظة.'), { ms: 8000 });
+  }
+  if (left > 0) return;
+  if (ask) { if (!C.endAsked) { C.endAsked = true; askLessonEnd(dl.lesson.label); } return; }
+  cloudLogout(true);
 }, 1000);
 async function cloudLogout(auto = false) {
   const eph = C.session && C.session.eph;
@@ -805,6 +932,7 @@ function openAccountSheet(first = false) {
       await startCloud(r.session, r.key);
       render();
       toast(T`تم ✓ اسم المستخدم: ${r.session.u}`, { ms: 6000 });
+      if (first) setTimeout(askDept, 400); // بعدها: اختيار القسم (لحساب جديد بلا قسم)
     } catch (err) {
       const code = err && err.code;
       paint(code === 'taken' ? tr('اسم المستخدم هذا مأخوذ — اختر اسمًا آخر.') : code === 'offline' ? tr('يحتاج اتصال بالإنترنت — حاول مرة ثانية.') : code === 'auth' ? tr('انتهت الجلسة — سجّل الدخول من جديد.') : tr('تعذّر الحفظ. حاول مرة ثانية.'), { u: q('ac-u') });
@@ -1092,7 +1220,7 @@ function renderNav() {
           <button type="button" class="ra-user" data-act="nav" data-to="settings" title="${user}"><span class="ra-avatar">${icon('user')}</span><span class="tab-label" dir="ltr">${user}</span></button>
           ${DESK_WEB ? T`<button type="button" class="ra-logout" data-act="cloud-logout" title="${tr('تسجيل الخروج')}" aria-label="${tr('تسجيل الخروج')}">${icon('logout')}</button>` : ''}
         </div>
-        ${DESK_WEB ? T`<div class="ra-timer tab-label" title="${tr('تخرج تلقائيًا من حسابك بعد ساعة ونصف من الدخول')}"><span>خروج تلقائي بعد</span><b class="num" data-cloud-timer dir="ltr">${fmtLeft(cloudLeftMs())}</b></div>` : ''}
+        ${DESK_WEB ? T`<div class="ra-timer tab-label" title="${C.session && deskDeadline().lesson ? tr('تخرج مع نهاية حصتك — وتقدر تمدد ربع ساعة') : tr('تخرج تلقائيًا من حسابك بعد ساعة ونصف من الدخول')}"><span>خروج تلقائي بعد</span><b class="num" data-cloud-timer dir="ltr">${fmtLeft(cloudLeftMs())}</b></div>` : ''}
       </div>`
     : T`<button type="button" class="tab rail-acct login" data-act="cloud-login" title="${tr('تسجيل الدخول')}"><span class="tab-ico">${icon('user')}</span><span class="tab-label">تسجيل الدخول</span></button>`;
   const foot = REMOTE ? T`<span class="remote-note">${icon('phone')} <span><b>متصل بجوالك</b> — كل التعديلات تُحفظ في جوالك</span></span>`
@@ -1152,6 +1280,9 @@ function homeAlerts() {
   if (!REMOTE && !platform.isNative && platform.isIOS && ttList().length && !S.meta.ttCalDone) {
     // آيفون: التنبيه عن طريق تقويم الجوال (لا إشعارات من المتصفح والتطبيق مغلق)
     alerts.push(['tt-cal', T`<div class="alert info" data-testid="tt-cal">${icon('bell')}<div class="grow"><strong>حصصك جاهزة من جدول المدرسة</strong><p>أضفها لتقويم جوالك مرة واحدة، ويصلك تنبيه قبل كل حصة كل أسبوع.</p><div class="row" style="gap:8px"><button type="button" class="btn sm primary" data-act="slot-ics">${icon('calendar')} أضفها للتقويم</button><button type="button" class="btn sm ghost" data-act="go" data-to="schedule">اعرض حصصي</button></div></div></div>`]);
+  }
+  if (C.session && C.dept === '' && !REMOTE) {
+    alerts.push(['dept-nudge', T`<div class="alert info" data-testid="dept-nudge">${icon('users')}<div class="grow"><strong>اختر قسمك</strong><p>كل قسم له شعبه — تظهر لك شعب قسمك بعد ما تختاره.</p><button type="button" class="btn sm primary" data-act="dept">${icon('users')} اختر القسم</button></div></div>`]);
   }
   if (C.session && !S.meta.schoolCode && !REMOTE) {
     alerts.push(['school-code-nudge', T`<div class="alert info" data-testid="school-code-nudge">${icon('lock')}<div class="grow"><strong>أدخل رمز المدرسة</strong><p>مرة واحدة: تُحفظ بيانات شعبك للشعبة نفسها، فلو تغيّر المعلم لا تضيع، ويتابعها رئيس القسم.</p><button type="button" class="btn sm primary" data-act="school-code">${icon('lock')} رمز المدرسة</button></div></div>`]);
@@ -1560,7 +1691,7 @@ async function toggleAccount(u, on) {
 }
 function Dept() {
   if (C.role !== 'head' || !C.session) return Home();
-  const head = appbar({ title: tr('القسم'), backBtn: false });
+  const head = appbar({ title: C.dept ? T`قسم ${deptName(C.dept)}` : tr('القسم'), backBtn: false });
   if (!S.meta.schoolCode) {
     return T`${head}<div class="wrap"><div class="empty card">${ART_USERS}<h2>أدخل رمز المدرسة</h2><p>بعدها تظهر لك كل الشعب ودرجاتها، وتقدر تفتح أي شعبة وتعدّلها.</p><button type="button" class="btn primary lg" data-act="school-code">${icon('lock')} رمز المدرسة</button></div></div>`;
   }
@@ -1903,21 +2034,26 @@ function refreshAside() {
   if (sm && c) sm.innerHTML = sideSumHTML(c, dataOf(c.id));
 }
 
-// ----- فلتر الطلاب: الناقص، الغائبون، المميّزون، عليهم ملاحظات (هذا الأسبوع أو كل الأسابيع) -----
-const FILTER_KEYS = ['all', 'missing', 'absent', 'star', 'notes'];
-const STAT_F = ['absent', 'star', 'notes'];
-function fLabel(f) { return { all: tr('الكل'), missing: tr('الناقص'), absent: tr('الغائبون'), star: tr('المميّزون'), notes: tr('عليهم ملاحظات') }[f]; }
+// ----- فلتر الطلاب: لم يُرصد، ناقص، كامل، الغائبون، المميّزون، عليهم ملاحظات (هذا الأسبوع أو كل الأسابيع) -----
+// missing = خانة فارغة (لم يُرصد بعد) · low = أقل من الدرجة الكاملة في بند واحد على الأقل · full = الدرجة الكاملة في البنود الأربعة
+const FILTER_KEYS = ['all', 'missing', 'low', 'full', 'absent', 'star', 'notes'];
+const STAT_F = ['low', 'full', 'absent', 'star', 'notes'];
+function fLabel(f) { return { all: tr('الكل'), missing: tr('لم يُرصد'), low: tr('ناقص'), full: tr('كامل'), absent: tr('الغائبون'), star: tr('المميّزون'), notes: tr('عليهم ملاحظات') }[f]; }
 function setFilter(f) { S.ui.filter = FILTER_KEYS.includes(f) ? f : 'all'; S.ui.missingOnly = S.ui.filter === 'missing'; }
+const isLow = (d, x, i) => !isAbsent(d, x, i) && getItems(d, x, i).some((v) => v !== null && v < CONFIG.itemMax);
+const isFull = (d, x, i) => getItems(d, x, i).every((v) => v === CONFIG.itemMax);
 // عدد مرات انطباق الفلتر على الطالب (٠ = لا ينطبق)
 function stuStat(d, w, i, f, sc = S.ui.fscope) {
   if (f === 'missing') return studentComplete(d, w, i) ? 0 : 1;
   const weeks = sc === 'all' ? Array.from({ length: ALL_WEEKS }, (_, j) => j + 1) : [w];
+  if (f === 'low') return weeks.filter((x) => isLow(d, x, i)).length;
+  if (f === 'full') return weeks.filter((x) => isFull(d, x, i)).length;
   if (f === 'absent') return weeks.filter((x) => isAbsent(d, x, i)).length;
   if (f === 'star') return weeks.filter((x) => isStar(d, x, i)).length;
   if (f === 'notes') return getNotes(d, i).filter((nt) => sc === 'all' || nt.w === w).length;
   return 1;
 }
-const F_ICON = { all: 'users', missing: 'warn', absent: 'xCircle', star: 'star', notes: 'note' };
+const F_ICON = { all: 'users', missing: 'edit', low: 'warn', full: 'checkCircle', absent: 'xCircle', star: 'star', notes: 'note' };
 function filterCount(c, d, w, k) {
   return k === 'missing' ? weekRemaining(d, w, c.names.length) : k === 'all' ? c.names.length : c.names.reduce((s, _, i) => s + (stuStat(d, w, i, k) ? 1 : 0), 0);
 }
@@ -1973,7 +2109,7 @@ function filterBar(c, d, w) {
   return `<div class="fchips wrap" role="group" aria-label="${tr('فلتر الطلاب')}">${chips}</div>${extra}`;
 }
 function filterEmpty(f) {
-  return { missing: tr('🎉 كل الطلاب مكتملون في هذا الأسبوع'), absent: tr('لا يوجد طلاب غائبون'), star: tr('لا يوجد طلاب مميّزون'), notes: tr('لا توجد ملاحظات') }[f] || tr('لا نتائج');
+  return { missing: tr('🎉 كل الطلاب مكتملون في هذا الأسبوع'), low: tr('🎉 كل الطلاب أخذوا الدرجة الكاملة'), full: tr('لا يوجد طالب بالدرجة الكاملة بعد'), absent: tr('لا يوجد طلاب غائبون'), star: tr('لا يوجد طلاب مميّزون'), notes: tr('لا توجد ملاحظات') }[f] || tr('لا نتائج');
 }
 // بعد أي تعديل: تحديث الأعداد، وإخفاء من لم يعد ينطبق عليه الفلتر
 function syncFilter() {
@@ -2061,7 +2197,7 @@ function weekTab(c, d, w) {
     </div>`;
   return T`<div class="cls-desk ${S.ui.sideHidden ? 'side-off' : ''}">
     <div class="cls-main">
-      <div id="stu-list" class="stu-scroll">${list || `<p class="hint" style="text-align:center;padding:24px">${f === 'missing' && !q ? tr('لا يوجد طلاب ناقصون في هذا الأسبوع') : (f !== 'all' && !q ? filterEmpty(f) : tr('لا نتائج'))}</p>`}</div>
+      <div id="stu-list" class="stu-scroll">${list || `<p class="hint" style="text-align:center;padding:24px">${f === 'missing' && !q ? tr('🎉 كل الطلاب مكتملون في هذا الأسبوع') : (f !== 'all' && !q ? filterEmpty(f) : tr('لا نتائج'))}</p>`}</div>
     </div>
     ${deskSide(c, d, side)}
   </div>`;
@@ -2224,7 +2360,7 @@ function finTab(c, d) {
   const rem = finalsRemaining(d, n);
   const intro = T`<div class="alert info">${icon('info')}<div class="grow"><strong>الدرجات النهائية</strong><p style="margin:0">أدخل ${FINS.map((f) => T`${f.label} (من ${ar(f.max)})`).join(tr('، '))}. يُحسب المجموع من ${ar(100)} عند اكتمال كل الأسابيع والدرجات.</p></div></div>`;
   const status = T`<div class="status-line"><span id="week-status">${rem ? T`<span class="status-pill">${icon('warn')} باقي ${ar(rem)} من ${ar(n)} طالب</span>` : T`<span class="status-pill ok">${icon('checkCircle')} اكتملت الدرجات النهائية</span>`}</span>
-    <label class="toggle-line">الناقص فقط <input type="checkbox" class="switch" data-act="missing" ${S.ui.missingOnly ? 'checked' : ''}></label></div>`;
+    <label class="toggle-line">لم يُرصد فقط <input type="checkbox" class="switch" data-act="missing" ${S.ui.missingOnly ? 'checked' : ''}></label></div>`;
   const search = T`<div class="search">${icon('search')}<input class="input" type="search" data-search placeholder="ابحث باسم الطالب أو رقمه" value="${esc(q)}" aria-label="بحث"></div>`;
   let list;
   if (WIDE.matches) {
@@ -2239,7 +2375,7 @@ function finTab(c, d) {
     const rows = idxs.map((i) => finRow(c, d, i)).join('');
     return T`<div class="stack">
       <div class="action-row">
-        <button type="button" class="btn ${S.ui.missingOnly ? 'primary' : ''}" data-act="missing-toggle" aria-pressed="${S.ui.missingOnly}">الناقص فقط</button>
+        <button type="button" class="btn ${S.ui.missingOnly ? 'primary' : ''}" data-act="missing-toggle" aria-pressed="${S.ui.missingOnly}">لم يُرصد فقط</button>
       </div>
       <span id="week-status" hidden></span>
       <p class="hint">${FINS.map((f) => T`${esc(f.label)} من ${ar(f.max)}`).join(' · ')}. المجموع من ${ar(100)} يظهر عند اكتمال كل شيء.</p>
@@ -2249,7 +2385,7 @@ function finTab(c, d) {
   }
   void intro; void status;
   const side = T`${weekDateCard(c, d, route().p || { tab: 'fin' })}
-    <div class="side-card"><button type="button" class="btn sm block ${S.ui.missingOnly ? 'primary' : ''}" data-act="missing-toggle" aria-pressed="${S.ui.missingOnly}">الناقص فقط</button></div>
+    <div class="side-card"><button type="button" class="btn sm block ${S.ui.missingOnly ? 'primary' : ''}" data-act="missing-toggle" aria-pressed="${S.ui.missingOnly}">لم يُرصد فقط</button></div>
     <div class="side-card">
       <div class="side-title">تعبئة سريعة <span class="hint">الخانات الفارغة فقط</span></div>
       <div class="fill-tools">
@@ -2986,6 +3122,7 @@ function Settings() {
     <div class="list">
       <div class="list-item">${icon('user')}<span class="grow"><strong dir="ltr" style="text-align:start">${esc(C.session.u)}</strong><small data-cloud-state>${tr(CLOUD_TEXT[C.state] || '')}</small></span>${icon('lock')}</div>
       <button type="button" class="list-item" data-act="school-code">${icon('lock')}<span class="grow"><strong>رمز المدرسة</strong><small>${S.meta.schoolCode ? tr('مفعّل ✓ — بيانات شعبك محفوظة للشعبة نفسها') : tr('غير مفعّل — اطلبه من مسؤول التطبيق')}</small></span>${C.role === 'head' ? T`<span class="badge">رئيس القسم</span>` : ''}${icon('fwd')}</button>
+      <button type="button" class="list-item" data-act="dept" data-testid="dept-row">${icon('users')}<span class="grow"><strong>القسم</strong><small>${C.dept ? esc(deptName(C.dept)) : tr('لم تختره بعد — اختره لتظهر لك شعب قسمك')}</small></span>${icon('fwd')}</button>
       <button type="button" class="list-item" data-act="cloud-account">${icon('edit')}<span class="grow"><strong>تغيير اسم المستخدم أو كلمة السر</strong></span>${icon('fwd')}</button>
       ${C.resetter ? T`<button type="button" class="list-item" data-act="reset-pass">${icon('lock')}<span class="grow"><strong>كلمة سر جديدة لمعلم</strong><small>أنت مسؤول كلمات السر — لمعلم نسى كلمة سره</small></span>${icon('fwd')}</button>` : ''}
       <button type="button" class="list-item" data-act="cloud-sync">${icon('refresh')}<span class="grow"><strong>مزامنة الآن</strong><small>${C.session.eph ? tr('جلسة مؤقتة: لا يُحفظ شيء على هذا الجهاز') : tr('درجاتك على هذا الجهاز + نسخة مشفّرة في حسابك')}</small></span></button>
@@ -4113,6 +4250,7 @@ document.addEventListener('click', async (e) => {
     case 'cloud-sync': if (C.sync) { C.sync.pull(); C.sync.flushSoon(10); toast(tr('جارٍ المزامنة…')); } break;
     case 'side-toggle': S.ui.sideHidden = !S.ui.sideHidden; setDeskPref('gfu-side', S.ui.sideHidden); render(); break;
     case 'school-code': if (C.session) openSchoolCodeSheet(); break;
+    case 'dept': if (C.session) openDeptSheet(C.dept === ''); break;
     case 'dept-open': await deptOpen(el.dataset.k); break;
     case 'dept-sec': deptSecSheet(el.dataset.k); break;
     case 'dept-tab': S.ui.deptTab = el.dataset.v; if (el.dataset.v === 'teachers') C.headAcc = null; render(); break;
@@ -4539,40 +4677,96 @@ async function quickFill(p, which) {
 // الغائب لا يُختار، ولا يتكرر طالب حتى يأخذ الجميع دورهم (جولة لكل صف وأسبوع، في الذاكرة فقط)
 const PART_K = Math.max(0, CONFIG.criteria.findIndex((cr) => cr.key === 'p'));
 const pickedRound = new Map(); // `${classId}:${week}` → Set
-const SPIN_MS = 3600;
-// العجلة: شريحة لكل طالب حاضر، تبدأ من الأعلى مع عقارب الساعة. الاسم الأول على الشريحة (أو الرقم إن كثر الطلاب)
-function wheelSVG(c, all) {
-  const n = all.length; const R = 96; const a = 360 / n;
+const SPIN_MS = 4200;
+const WHEEL_R = 98;
+const WHEEL_COLORS = 6; // seg0…seg5 في app.css
+// مسار شريحة رقم j من n (تبدأ من الأعلى مع عقارب الساعة)
+function wheelSegPath(j, n) {
+  const R = WHEEL_R; const a = 360 / n;
   const pt = (deg) => { const t = (deg * Math.PI) / 180; return `${(100 + R * Math.sin(t)).toFixed(2)} ${(100 - R * Math.cos(t)).toFixed(2)}`; };
-  const fs = n <= 8 ? 11 : n <= 14 ? 9.5 : n <= 24 ? 8.5 : 7;
+  return `M100 100 L${pt(j * a)} A${R} ${R} 0 ${a > 180 ? 1 : 0} 1 ${pt((j + 1) * a)} Z`;
+}
+// العجلة: شريحة لكل طالب حاضر. الاسم الأول على الشريحة، وإن كثر الطلاب (أكثر من ٢٤) رقم الطالب عند الحافة
+// والاسم الكامل يظهر في البطاقة تحت العجلة أثناء الدوران
+function wheelSVG(c, all) {
+  const n = all.length; const R = WHEEL_R; const a = 360 / n;
+  const big = n > 24;
+  const fs = n <= 8 ? 12 : n <= 14 ? 10 : n <= 24 ? 8.5 : n <= 40 ? 7 : 5.6;
   const label = (i) => {
-    if (n > 24) return ar(i + 1);
+    if (big) return ar(i + 1);
     const first = String(c.names[i] || '').split(' ')[0];
     return esc(first.length > 9 ? first.slice(0, 8) + '…' : first);
   };
-  const ty = (100 - R * 0.62).toFixed(1);
+  const ty = (100 - R * (big ? 0.87 : 0.6)).toFixed(1);
   const segs = all.map((i, j) => {
-    // ٤ ألوان بالتناوب (والأخيرة لا تشبه الأولى المجاورة لها)
-    const cls = `seg seg${n > 1 && j === n - 1 && j % 4 === 0 ? 2 : j % 4}`;
-    const shape = n === 1 ? `<circle cx="100" cy="100" r="${R}" class="${cls}"/>`
-      : `<path class="${cls}" d="M100 100 L${pt(j * a)} A${R} ${R} 0 ${a > 180 ? 1 : 0} 1 ${pt((j + 1) * a)} Z"/>`;
-    const mid = j * a + a / 2;
-    // النص على نصف قطر الشريحة
-    return `${shape}<text class="seg-t" x="100" y="${ty}" font-size="${fs}" transform="rotate(${mid.toFixed(2)} 100 100) rotate(90 100 ${ty})" text-anchor="middle" dominant-baseline="central">${label(i)}</text>`;
+    // ٦ ألوان بالتناوب (والأخيرة لا تشبه الأولى المجاورة لها)
+    const cls = `seg seg${n > 1 && j === n - 1 && j % WHEEL_COLORS === 0 ? 3 : j % WHEEL_COLORS}`;
+    const shape = n === 1 ? `<circle cx="100" cy="100" r="${R}" class="${cls}"/>` : `<path class="${cls}" d="${wheelSegPath(j, n)}"/>`;
+    const mid = (j * a + a / 2).toFixed(2);
+    // الاسم على نصف قطر الشريحة، والرقم (في الصفوف الكبيرة) مماسّ للحافة
+    const tf = big ? `rotate(${mid} 100 100)` : `rotate(${mid} 100 100) rotate(90 100 ${ty})`;
+    return `${shape}<text class="seg-t" x="100" y="${ty}" font-size="${fs}" transform="${tf}" text-anchor="middle" dominant-baseline="central">${label(i)}</text>`;
   }).join('');
-  return `<svg viewBox="0 0 200 200" aria-hidden="true"><g class="rp-rot">${segs}</g><circle cx="100" cy="100" r="13" class="hub"/></svg>`;
+  return `<svg viewBox="0 0 200 200" aria-hidden="true" class="${n > 40 ? 'thin' : ''}">${segs}<path class="seg-win" d=""/></svg>`;
+}
+// إطار العجلة الثابت: حلقة داكنة عليها لمبات صغيرة تومض عند ظهور الطالب
+function wheelRimSVG() {
+  const B = 20;
+  const bulbs = Array.from({ length: B }, (_, k) => {
+    const t = ((k + 0.5) * 2 * Math.PI) / B;
+    return `<circle class="bulb b${k % 2}" cx="${(100 + 95.6 * Math.sin(t)).toFixed(2)}" cy="${(100 - 95.6 * Math.cos(t)).toFixed(2)}" r="2.1"/>`;
+  }).join('');
+  return `<svg class="rp-rim" viewBox="0 0 200 200" aria-hidden="true"><circle class="rim" cx="100" cy="100" r="99.5"/>${bulbs}</svg>`;
+}
+// قصاصات احتفال خفيفة على canvas (بلا مكتبات)، تنطلق من (ox, oy) ثم تسقط وتختفي — نفس ألوان احتفال شاشة العرض
+function wheelConfetti(ox, oy) {
+  const W = window.innerWidth; const H = window.innerHeight;
+  const cv = document.createElement('canvas');
+  const ctx = cv.getContext && cv.getContext('2d');
+  if (!ctx) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  cv.className = 'rp-confetti'; cv.setAttribute('aria-hidden', 'true');
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.scale(dpr, dpr);
+  document.querySelector('canvas.rp-confetti')?.remove();
+  document.body.appendChild(cv);
+  const colors = ['#f5b301', '#ff5d5d', '#3ecf8e', '#4c8dff', '#c77dff'];
+  const wide = W >= 700; const N = wide ? 110 : 70; const pow = wide ? 1.35 : 1;
+  const ps = Array.from({ length: N }, (_, k) => {
+    const ang = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.7; const sp = (4 + Math.random() * 9) * pow;
+    return { x: ox, y: oy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 3 * pow, w: 5 + Math.random() * 5, h: 8 + Math.random() * 8, r: Math.random() * 6.28, vr: (Math.random() - 0.5) * 0.35, c: colors[k % colors.length], dot: k % 4 === 0 };
+  });
+  const LIFE = 2400; const t0 = performance.now(); let last = t0;
+  const step = (now) => {
+    const t = now - t0; const dt = Math.min(3, (now - last) / 16.67); last = now;
+    if (t >= LIFE || !cv.isConnected) { cv.remove(); return; }
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalAlpha = t > LIFE * 0.65 ? Math.max(0, 1 - (t - LIFE * 0.65) / (LIFE * 0.35)) : 1;
+    const drag = Math.pow(0.975, dt);
+    for (const p of ps) {
+      p.vx *= drag; p.vy = p.vy * drag + 0.3 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt;
+      ctx.fillStyle = p.c;
+      if (p.dot) { ctx.beginPath(); ctx.arc(p.x, p.y, p.w / 2, 0, 6.29); ctx.fill(); continue; }
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.scale(1, Math.cos(p.r * 2.3)); // تقلّب القصاصة
+      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore();
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 function openRandomPick(p) {
   const c = cls(p.id); const w = p.tab;
   if (!c || typeof w !== 'number') return;
   const key = c.id + ':' + w;
   const s = openSheet(T`<h2>${icon('shuffle')} اختيار عشوائي</h2>
-    <div class="rp-wheel"><span class="rp-pointer" aria-hidden="true"></span><div data-wheel></div></div>
+    <div class="rp-wheel">${wheelRimSVG()}<div class="rp-disc" data-wheel></div><span class="rp-hub" aria-hidden="true"></span><span class="rp-pointer" aria-hidden="true"><svg viewBox="0 0 30 38"><path d="M15 37 L3.6 16 A12.6 12.6 0 1 1 26.4 16 Z"/><circle cx="15" cy="12.5" r="4.4"/></svg></span></div>
     <div data-rp></div>`, { label: tr('اختيار عشوائي') });
   const box = s.sheet.querySelector('[data-rp]');
   const wheelBox = s.sheet.querySelector('[data-wheel]');
+  const wheelEl = s.sheet.querySelector('.rp-wheel');
+  const pointer = s.sheet.querySelector('.rp-pointer');
   let cur = null; let fresh = false; let saved = false; let spinning = false;
-  let rot = 0; let wheelFor = '';
+  let rot = 0; let wheelFor = ''; let pop = false;
   const present = () => c.names.map((_, i) => i).filter((i) => !isAbsent(dataOf(c.id), w, i));
   const paint = () => {
     const all = present();
@@ -4581,8 +4775,8 @@ function openRandomPick(p) {
     const v = cur == null || spinning ? null : getItems(dataOf(c.id), w, cur)[PART_K];
     const dis = spinning ? 'disabled' : '';
     box.innerHTML = T`
-      <div class="rp-card" aria-live="polite">
-        ${spinning || cur == null ? T`<b class="rp-name muted">العجلة تدور…</b>` : `<span class="rp-num num">${ar(cur + 1)}</span><b class="rp-name">${esc(c.names[cur])}</b>`}
+      <div class="rp-card${spinning ? ' spin' : ''}${pop ? ' win' : ''}" aria-live="polite">
+        ${spinning || cur == null ? T`<span class="rp-num num" data-tick-num aria-hidden="true">&nbsp;</span><b class="rp-name muted" data-tick aria-hidden="true">&nbsp;</b><span class="sr-only">العجلة تدور…</span>` : `<span class="rp-num num">${ar(cur + 1)}</span><b class="rp-name">${esc(c.names[cur])}</b>`}
         <small class="muted">اختير ${ar(used.size)} من ${ar(all.length)}${fresh ? ' · ' + tr('جولة جديدة') : ''}</small>
       </div>
       <div class="rp-label"><b>درجة ${esc(CRIT[PART_K].label)} — الأسبوع ${ar(w)}</b>${saved ? T`<span class="rp-ok">حُفظت ✓</span>` : ''}</div>
@@ -4603,22 +4797,51 @@ function openRandomPick(p) {
     // العجلة تُرسم من جديد فقط إن تغيّر الحاضرون (غياب أثناء الحصة)
     const sig = all.join(',');
     if (sig !== wheelFor) { wheelBox.innerHTML = wheelSVG(c, all); wheelFor = sig; }
-    const g = wheelBox.querySelector('.rp-rot');
+    const g = wheelBox.querySelector('svg');
     const n = all.length; const a = 360 / n; const j = all.indexOf(cur);
     // تتوقف العجلة ومنتصف شريحة الطالب (مع إزاحة بسيطة) تحت المؤشر في الأعلى
     const target = -(j * a + a / 2 + (Math.random() - 0.5) * a * 0.6);
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    rot = Math.ceil(rot / 360) * 360 + (reduce ? 0 : 360 * 5) + (((target % 360) + 360) % 360);
-    g.style.transition = reduce ? 'none' : `transform ${SPIN_MS}ms cubic-bezier(.12,.62,.16,1)`;
-    g.style.transform = `rotate(${rot}deg)`;
-    if (reduce) { paint(); return; }
+    const from = rot;
+    rot = Math.ceil(rot / 360) * 360 + (reduce ? 0 : 360 * 6) + (((target % 360) + 360) % 360);
+    const win = g.querySelector('.seg-win');
+    // إبراز شريحة الطالب المختار (والباقي يخفت)
+    const mark = (on) => {
+      wheelEl.classList.toggle('done', on);
+      g.querySelectorAll('.seg.win').forEach((el) => el.classList.remove('win'));
+      if (on) g.querySelectorAll('.seg')[j]?.classList.add('win');
+      win.setAttribute('d', on && n > 1 ? wheelSegPath(j, n) : '');
+    };
+    if (reduce) { g.style.transform = `rotate(${rot}deg)`; mark(true); paint(); return; }
+    mark(false);
     spinning = true; paint();
-    setTimeout(() => {
+    // أثناء الدوران: البطاقة تعرض اسم الطالب الذي تحت المؤشر الآن، والمؤشر «يطقّ» عند كل شريحة
+    const tickName = box.querySelector('[data-tick]'); const tickNum = box.querySelector('[data-tick-num]');
+    const to = rot; const t0 = performance.now(); let lastSeg = -1; let lastTick = 0;
+    const frame = (now) => {
+      if (!s.sheet.isConnected) { spinning = false; return; }
+      const t = Math.min(1, (now - t0) / SPIN_MS);
+      const deg = from + (to - from) * (1 - Math.pow(1 - t, 3.6)); // تبدأ سريعة ثم تهدأ ببطء
+      g.style.transform = `rotate(${deg.toFixed(2)}deg)`;
+      const under = Math.min(n - 1, Math.floor(((((-deg) % 360) + 360) % 360) / a));
+      if (under !== lastSeg) {
+        lastSeg = under;
+        if (tickName) { tickName.textContent = c.names[all[under]]; tickNum.textContent = ar(all[under] + 1); }
+        if (now - lastTick > 70 && pointer.animate) {
+          lastTick = now;
+          pointer.animate([{ transform: 'rotate(-16deg)' }, { transform: 'rotate(0deg)' }], { duration: 110, easing: 'ease-out' });
+        }
+      }
+      if (t < 1) { requestAnimationFrame(frame); return; }
       spinning = false;
-      if (!s.sheet.isConnected) return;
-      haptic('success'); paint();
+      mark(true);
+      haptic('success');
+      pop = true; paint(); pop = false;
+      const r = wheelEl.getBoundingClientRect();
+      wheelConfetti(r.left + r.width / 2, r.top + r.height * 0.3);
       s.sheet.querySelector('[data-rv]')?.focus({ preventScroll: true });
-    }, SPIN_MS + 80);
+    };
+    requestAnimationFrame(frame);
   };
   s.sheet.addEventListener('click', (e) => {
     if (e.target.closest('[data-rp-next]') || e.target.closest('.rp-wheel')) { pick(); return; }
