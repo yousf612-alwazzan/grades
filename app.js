@@ -328,6 +328,7 @@ async function processInbox(k) {
     c.names = r.names; S.grades[c.id] = r.data; added += r.added;
     if (box[id].from) from.add(box[id].from.name || box[id].from.u);
   }
+  sortClass(c);
   const rest = { ...box }; for (const id of ids) delete rest[id];
   sdocTouch(k, rest);
   await saveClassesNow(); await store.saveGrades(c.id, S.grades[c.id]);
@@ -846,6 +847,15 @@ const ROOTS = ['home', 'dept', 'reports', 'live', 'tools', 'settings'];
 
 function hasAnyGrades() {
   return S.classes.some((c) => progress(dataOf(c.id), c.names.length).filled > 0);
+}
+// الأسماء دائمًا بالترتيب الأبجدي: يرتّب الصف ويُنقل مع كل طالب درجاته وغيابه وملاحظاته. يرجع true إن تغيّر الترتيب
+function sortClass(c) {
+  const order = c.names.map((_, i) => i).sort((a, b) => arCompare(c.names[a], c.names[b]) || a - b);
+  if (order.every((v, i) => v === i)) return false;
+  c.names = order.map((i) => c.names[i]);
+  S.grades[c.id] = remapData(dataOf(c.id), order);
+  if (S.ui.selected && S.ui.selected.id === c.id) S.ui.selected = null;
+  return true;
 }
 function studentHasGrades(data, idx) {
   for (let w = 1; w <= ALL_WEEKS; w++) if (getItems(data, w, idx).some((v) => v != null)) return true;
@@ -2498,7 +2508,7 @@ function openAddStudent(c) {
   const sh = openSheet(T`<h2>${icon('plus')} طالب جديد في ${esc(c.label)}</h2>
     <form class="stack" data-ns autocomplete="off">
       <div class="field"><label for="ns-name">اسم الطالب</label><input id="ns-name" class="input" maxlength="120" required></div>
-      <p class="hint">ينضاف آخر القائمة برقم ${ar(c.names.length + 1)}، ودرجاته تبدأ من الأسبوع الحالي.</p>
+      <p class="hint">ينضاف في مكانه حسب الترتيب الأبجدي، ودرجاته تبدأ من الأسبوع الحالي.</p>
       <p class="field-error" role="alert" hidden></p>
       <div class="actions"><button type="button" class="btn" data-x>إلغاء</button><button type="submit" class="btn primary">إضافة الطالب</button></div>
     </form>`, { label: tr('طالب جديد') });
@@ -2512,16 +2522,23 @@ function openAddStudent(c) {
     const err = f.querySelector('.field-error');
     if (!name) { err.textContent = tr('اكتب اسم الطالب'); err.hidden = false; return; }
     if (c.names.some((x) => nameKey(x) === nameKey(name)) && !f.dataset.dupOk) { err.textContent = tr('هذا الاسم موجود في الصف. اضغط «إضافة الطالب» مرة ثانية إن كان طالبًا آخر.'); err.hidden = false; f.dataset.dupOk = '1'; return; }
+    // مكانه حسب الترتيب الأبجدي (والدرجات تنتقل مع أصحابها)؛ المساوي في الاسم قبله
+    const pos = c.names.filter((x) => arCompare(x, name) <= 0).length;
     c.names.push(name);
+    const moved = sortClass(c);
     await saveClassesNow();
+    if (moved) await store.saveGrades(c.id, S.grades[c.id]);
     liveResync(c.id);
     sh.close();
     S.ui.search = '';
     render();
-    toast(T`أُضيف «${name}» ✓`, { action: { label: tr('تراجع'), fn: async () => {
-      const k = c.names.lastIndexOf(name);
-      if (k !== c.names.length - 1 || studentHasGrades(dataOf(c.id), k)) return;
-      c.names.pop(); await saveClassesNow(); liveResync(c.id); render();
+    toast(T`أُضيف «${name}» برقم ${ar(pos + 1)} ✓`, { action: { label: tr('تراجع'), fn: async () => {
+      const k = c.names[pos] === name ? pos : c.names.lastIndexOf(name);
+      if (k < 0 || studentHasGrades(dataOf(c.id), k)) return;
+      const keep = c.names.map((_, j) => j).filter((j) => j !== k);
+      c.names = keep.map((j) => c.names[j]);
+      S.grades[c.id] = remapData(dataOf(c.id), keep);
+      await saveClassesNow(); await store.saveGrades(c.id, S.grades[c.id]); liveResync(c.id); render();
     } } });
   });
 }
@@ -2553,6 +2570,7 @@ async function saveEditor(p) {
   if (p.id) {
     const c = cls(p.id);
     c.label = label;
+    rows.sort((a, b) => arCompare(a.name, b.name));
     c.names = rows.map((r) => r.name);
     S.grades[c.id] = remapData(dataOf(c.id), rows.map((r) => r.from));
     await saveClassesNow();
@@ -2562,7 +2580,7 @@ async function saveEditor(p) {
     p.dirty = false; p.confirmedLeave = true;
     back();
   } else {
-    const c = { id: uid(), label, names: rows.map((r) => r.name) };
+    const c = { id: uid(), label, names: rows.map((r) => r.name).sort(arCompare) };
     S.classes.push(c);
     S.grades[c.id] = emptyClassData();
     await saveClassesNow();
@@ -2824,6 +2842,7 @@ function doTransferMove(p) {
     const res = moveStudents({ src: { names: c.names, data: dataOf(c.id) }, dst: { names: dst.names, data: dataOf(dst.id) }, idxs: [...p.sel].sort((a, b2) => a - b2) });
     c.names = res.src.names; S.grades[c.id] = res.src.data;
     dst.names = res.dst.names; S.grades[dst.id] = res.dst.data;
+    sortClass(dst);
     await saveClassesNow(); await store.saveGrades(c.id, S.grades[c.id]); await store.saveGrades(dst.id, S.grades[dst.id]);
     liveResync(c.id); liveResync(dst.id);
     p.sel = new Set();
@@ -2910,7 +2929,8 @@ async function applyTransferUI(p) {
     if (!target) continue;
     const res = applyTransfer({ names: target.names, data: dataOf(target.id) }, p.tr, idxs, MAX_STUDENTS);
     target.names = res.names; S.grades[target.id] = res.data;
-    await store.saveGrades(target.id, res.data);
+    sortClass(target);
+    await store.saveGrades(target.id, S.grades[target.id]);
     liveResync(target.id);
     let msg = T`أُضيف ${students(res.added)} إلى «${target.label}»`;
     if (res.dup) msg += ' · ' + T`${ar(res.dup)} موجود مسبقًا`;
@@ -4324,7 +4344,7 @@ function showClassMenu(p) {
   const item = (act, ic, t, sub, extra = '') => `<button type="button" class="list-item" data-act="${act}" data-id="${c.id}" ${extra}>${icon(ic)}<span class="grow"><strong>${t}</strong><small>${sub}</small></span></button>`;
   const s = openSheet(T`<h2>${esc(c.label)}</h2>
     <div class="list">
-      ${item('add-student', 'plus', tr('إضافة طالب جديد'), tr('طالب جاء من مدرسة ثانية — ينضاف آخر القائمة'))}
+      ${item('add-student', 'plus', tr('إضافة طالب جديد'), tr('طالب جاء من مدرسة ثانية — ينضاف حسب الترتيب الأبجدي'))}
       ${item('edit-class', 'users', tr('الطلاب'), tr('إضافة، تعديل الأسماء، حذف، ترتيب'))}
       ${item('export-xlsx', 'sheet', tr('تصدير Excel'), tr('كشف المتابعة الرسمي للطباعة'))}
       ${item('go-live', 'monitor', tr('عرض على الكمبيوتر'), tr('اعرض الدرجات على البروجكتر'))}

@@ -1,6 +1,7 @@
 // ترجمة الواجهة للإنجليزية. المفتاح = النص العربي كما في الكود (و{} مكان كل قيمة متغيرة؛ {0} {1} لإعادة الترتيب).
 // لتعديل ترجمة: غيّر النص الإنجليزي فقط. نص بلا ترجمة يظهر بالعربية.
 export default {
+  "أسماء الطلاب دائمًا بالترتيب الأبجدي: الطالب الجديد أو المنقول ينضاف في مكانه، ودرجات كل طالب تنتقل معه": "Student names are always in alphabetical order: a new or transferred student is added in their place, and each student's grades move with them",
   "صفحة الدرجات النهائية على الكمبيوتر: زر «الكل كامل» يعطي الكل الدرجة الكاملة ثم يعدّل المعلم من لا يستحق": "Final grades on the computer: a «Full marks for all» button gives everyone full marks, then the teacher adjusts those who don't deserve it",
   "١٥ أسبوع: الأسابيع ١١–١٥ إضافية للرصد والحضور ولا تدخل في المجموع": "15 weeks: weeks 11–15 are extra, for grading and attendance only, and don't count in the total",
   "({} جديد)": "({} new)",
@@ -177,7 +178,7 @@ export default {
   "جدول حصص المدرسة: كل صف يأخذ وقت حصته تلقائيًا ويصلك تنبيه قبلها، وإضافة طالب جديد أو حذف طالب خرج من المدرسة بضغطة، وتقارير أوضح (ملخص الصف، الدرجات الضعيفة ملوّنة، رقم الصفحة، وكشف لكل فترة بالتفصيل)": "School timetable: every class gets its period time automatically with a reminder before it, one-tap add a new student or delete a student who left the school, and clearer reports (class summary, low grades colored, page numbers, and a detailed report per quarter)",
   "حذف الطالب (خرج من المدرسة)": "Delete student (left the school)",
   "طالب جديد في": "New student in",
-  "ينضاف آخر القائمة برقم {}، ودرجاته تبدأ من الأسبوع الحالي.": "Added at the end of the list as number {}; their grades start from the current week.",
+  "ينضاف في مكانه حسب الترتيب الأبجدي، ودرجاته تبدأ من الأسبوع الحالي.": "Added in alphabetical order; their grades start from the current week.",
   "إضافة الطالب": "Add student",
   "اكتب اسم الطالب": "Type the student's name",
   "هذا الاسم موجود في الصف. اضغط «إضافة الطالب» مرة ثانية إن كان طالبًا آخر.": "This name is already in the class. Press “Add student” again if it's a different student.",
@@ -185,7 +186,8 @@ export default {
   "حذف «{}» نهائيًا؟": "Delete “{}” permanently?",
   "يُحذف من الصف مع كل درجاته وغيابه وملاحظاته (طالب خرج من المدرسة). إن كان منتقلًا لمعلم آخر في المدرسة فاستعمل «نقل طلاب» حتى تنتقل درجاته معه.": "They're removed from the class with all their grades, absences and notes (a student who left the school). If they're moving to another teacher in the school, use “Transfer students” so their grades go with them.",
   "إضافة طالب جديد": "Add a new student",
-  "طالب جاء من مدرسة ثانية — ينضاف آخر القائمة": "A student from another school — added at the end of the list",
+  "طالب جاء من مدرسة ثانية — ينضاف حسب الترتيب الأبجدي": "A student from another school — added in alphabetical order",
+  "أُضيف «{}» برقم {} ✓": "Added «{}» as number {} ✓",
   "جدول حصص المدرسة: كل صف يأخذ وقت حصته تلقائيًا ويصلك تنبيه قبلها، وإضافة طالب جديد أو حذف طالب خرج من المدرسة بضغطة": "School timetable: every class gets its period time automatically with a reminder before it, plus one-tap add a new student or delete a student who left the school",
   "صفوف ليست في جدول المدرسة: {} — أضف وقتها بنفسك من «إضافة حصة».": "Classes not in the school timetable: {} — add their time yourself with “Add period”.",
   "أوقات الحصص من جدول المدرسة": "Period times from the school timetable",
