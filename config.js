@@ -4,8 +4,8 @@
 
 export const CONFIG = {
   appName: 'متابعة الدرجات',
-  version: '2.30.0',
-  releaseDate: '2026-12-06',
+  version: '2.31.0',
+  releaseDate: '2026-12-07',
 
   // قواعد الدرجات
   weeks: 10,

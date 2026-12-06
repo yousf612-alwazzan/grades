@@ -6,14 +6,14 @@ import { CHANGELOG } from './changelog.js';
 import { PLAN_NAME, planFor, gradeOf } from './lesson-plans.js';
 import * as cloud from './cloud.js';
 import { sanitizeRoster, gradeName, sectionLabel, sortedSections, sortedGrades, sectionOf, GRADE_NAMES } from './school.js';
-import { DAYS, SCHOOL_DAYS, REMIND_CHOICES, sanitizeSchedule, sortSchedule, nextOccurrence, buildICS, syncNativeReminders, minutesText, periodText } from './reminders.js';
+import { DAYS, SCHOOL_DAYS, REMIND_CHOICES, sanitizeSchedule, sortSchedule, nextOccurrence, buildICS, syncNativeReminders, minutesText, periodText, LESSON_MINUTES } from './reminders.js';
 import { sanitizeTimetable, entriesFor, unmatchedClasses } from './timetable.js';
 import {
   WEEKS, ALL_WEEKS, isExtraWeek, ITEMS, MAX_STUDENTS, parseScore, fmt, emptyClassData, getItems, setItem, getFin, setFin,
   getWeekMeta, setWeekMeta, weekTotal, periodScore, formative, finalTotal, studentSummary,
   studentComplete, weekRemaining, weekComplete, finalsRemaining, firstIncompleteWeek, progress,
   studentCardText, cleanNames, arCompare, remapData, nameKey, topStars,
-  isAbsent, setAbsent, absenceCount, getNotes, addNote, deleteNote,
+  isAbsent, setAbsent, absenceCount, getNotes, addNote, deleteNote, normalizeDigits,
   isStar, setStar, starCount, weekIssues, clearWeekIssues, attendanceSummary,
 } from './grades-core.js';
 import * as localStore from './store.js';
@@ -140,7 +140,7 @@ function cloudTouch(k) {
 function cloudKeys() { return ['classes', 'settings', ...(S.meta.schoolCode ? ['school'] : []), ...S.classes.map((c) => 'g:' + c.id)]; }
 function cloudGet(k) {
   if (k === 'school') return S.meta.schoolCode ? { code: S.meta.schoolCode } : null;
-  if (k === 'classes') return S.classes.map((c) => ({ id: c.id, label: c.label, names: c.names.slice() }));
+  if (k === 'classes') return S.classes.map((c) => ({ id: c.id, label: c.label, names: c.names.slice(), ...soloOf(c) }));
   if (k === 'settings') return pickTeacher(S.settings);
   const id = k.slice(2);
   return cls(id) && S.grades[id] ? JSON.parse(JSON.stringify(S.grades[id])) : null;
@@ -149,7 +149,7 @@ function cloudGet(k) {
 async function cloudApply(k, data) {
   if (k === 'classes') {
     const clean = (Array.isArray(data) ? data : []).filter((c) => c && typeof c.id === 'string' && c.id.length < 40 && typeof c.label === 'string' && Array.isArray(c.names))
-      .slice(0, 100).map((c) => ({ id: c.id, label: c.label.slice(0, 100), names: c.names.slice(0, MAX_STUDENTS).map((x) => String(x ?? '').slice(0, 120)) }));
+      .slice(0, 100).map((c) => ({ id: c.id, label: c.label.slice(0, 100), names: c.names.slice(0, MAX_STUDENTS).map((x) => String(x ?? '').slice(0, 120)), ...soloOf(c) }));
     const ids = new Set(clean.map((c) => c.id));
     for (const id of Object.keys(S.grades)) if (!ids.has(id)) { delete S.grades[id]; await localStore.deleteGrades(id); }
     for (const c of clean) S.grades[c.id] ||= emptyClassData();
@@ -172,7 +172,9 @@ async function cloudApply(k, data) {
 // ===================== بيانات الشعب المشتركة (رمز المدرسة) =====================
 // كل صف من صفوف المدرسة (الثامن / 4) له نسخة مشتركة مشفّرة برمز المدرسة: معلم جديد للشعبة يجدها كاملة،
 // ورئيس القسم يتابع كل الشعب ويعدّلها. الصف المحذوف من جهاز معلم لا يحذف بيانات الشعبة.
-const secKey = (c) => { const x = sectionOf(c && c.label); return x ? 'sec:' + x : null; };
+// solo: صف خاص (اسمه مثل شعبة يملكها معلم آخر) — يبقى عند المعلم ولا يُربط بالشعبة المشتركة ولا يُرسل لها
+const secKey = (c) => { if (!c || c.solo) return null; const x = sectionOf(c.label); return x ? 'sec:' + x : null; };
+const soloOf = (c) => (c && c.solo === true ? { solo: true } : {});
 function shareOwn() { const m = new Map(); for (const c of S.classes) { const k = secKey(c); if (k && !m.has(k)) m.set(k, c); } return m; }
 async function setSchoolCode(code) {
   S.meta.schoolCode = code;
@@ -203,6 +205,12 @@ function registerStaff() {
   if (cur && cur.name === meName() && (cur.role || 'teacher') === C.role) return;
   sdocTouch('dept:staff', { ...st, [meU()]: { name: meName(), role: C.role, at: Date.now() } });
 }
+/** نسخة الشعبة كما في الخادم (آخر ما وصل منه أو أُرسل إليه) */
+function setShare(k, v, by) {
+  const clip = (o) => (o && typeof o === 'object' ? { u: String(o.u || '').slice(0, 40), name: String(o.name || '').slice(0, 80) } : null);
+  S.share[k] = { label: String(v.label || '').slice(0, 100), names: v.names.slice(0, MAX_STUDENTS).map((x) => String(x ?? '').slice(0, 120)), data: localStore.sanitizeClassData(v.data), owner: clip(v.owner), moved: v.moved && typeof v.moved === 'object' ? { from: clip(v.moved.from), to: clip(v.moved.to), at: Number(v.moved.at) || 0 } : null, by: by || '' };
+  saveShareCache();
+}
 function shareDocOf(k) {
   const sh = S.share[k];
   if (!sh) return null;
@@ -216,6 +224,11 @@ const shareHost = {
     const c = shareOwn().get(k);
     if (!c || !S.grades[c.id]) return S.pend && S.pend[k] ? shareDocOf(k) : null; // نُقلت أو حُرّرت: نرسل الحالة الجديدة مرة
     const prev = S.share[k];
+    // محجوزة لمعلم آخر: لا نرسل نسختي فوق طلابه ودرجاته أبدًا — صفي يصير خاصًا (بعد أول سحب، لا من نسخة محفوظة قديمة)
+    if (C.role !== 'head' && prev && prev.owner && prev.owner.u && prev.owner.u !== meU()) {
+      if (C.share && C.share.lastOk && !(prev.moved && prev.moved.from && prev.moved.from.u === meU())) detachSolo(c, prev.owner).catch(() => {});
+      return null;
+    }
     // صاحب الشعبة: أول معلم يأخذها (محجوزة له). رئيس القسم يعدّل بلا أن يصبح صاحبها، ولا يأخذها معلم آخر
     const mine = { u: meU(), name: meName() };
     const owner = C.role === 'head' ? (prev && prev.owner) || null
@@ -223,22 +236,24 @@ const shareHost = {
         : (!prev || !prev.owner || !prev.owner.u || prev.owner.u === meU() ? mine : prev.owner);
     return { label: c.label, names: c.names.slice(), data: JSON.parse(JSON.stringify(S.grades[c.id])), owner, ...(prev && prev.moved ? { moved: prev.moved } : {}) };
   },
+  // meta.seen: ما عندنا يساوي نتيجة الدمج (يشمل الجديد) — نحدّث حالة الخادم المعروفة فقط، ولا نكتب نسخة الخادم
+  // فوق بيانات الجهاز (قد يكون فيها رصد لم يُرسل بعد — كان يضيع لو رصد جهازان لنفس الحساب في نفس اللحظة)
   async apply(k, v, meta = {}) {
     if (k === 'dept:avail') {
-      if (v && typeof v === 'object' && Array.isArray(v.away)) S.deptAvail = { date: String(v.date || '').slice(0, 12), away: v.away.map((x) => String(x).slice(0, 80)).slice(0, 100) };
+      if (!meta.seen && v && typeof v === 'object' && Array.isArray(v.away)) S.deptAvail = { date: String(v.date || '').slice(0, 12), away: v.away.map((x) => String(x).slice(0, 80)).slice(0, 100) };
       if (route().name === 'dept') softRender();
       return;
     }
     if (!k.startsWith('sec:')) {
-      if (v && typeof v === 'object') { S.sdocs[k] = v; saveSdocs(); }
+      if (v && typeof v === 'object' && !meta.seen) { S.sdocs[k] = v; saveSdocs(); }
       if (k.startsWith('xfer:')) await processInbox(k);
+      // أول سحب ناجح (lastOk) = «مهيّأ»: ما يصل بعده جديد يستحق رسالة، حتى لو لم يكن المستند موجودًا عند البدء
+      if (k === SUBS) { noteSubs(C.subsPrimed || !!(C.share && C.share.lastOk)); C.subsPrimed = true; subsCheckPending(); if (route().name === 'home') softRender(); }
       if (route().name === 'dept') softRender();
       return;
     }
     if (!v || typeof v !== 'object' || !Array.isArray(v.names)) return;
-    const clip = (o) => (o && typeof o === 'object' ? { u: String(o.u || '').slice(0, 40), name: String(o.name || '').slice(0, 80) } : null);
-    S.share[k] = { label: String(v.label || '').slice(0, 100), names: v.names.slice(0, MAX_STUDENTS).map((x) => String(x ?? '').slice(0, 120)), data: localStore.sanitizeClassData(v.data), owner: clip(v.owner), moved: v.moved && typeof v.moved === 'object' ? { from: clip(v.moved.from), to: clip(v.moved.to), at: Number(v.moved.at) || 0 } : null, by: meta.by || '' };
-    saveShareCache();
+    setShare(k, v, meta.by || '');
     const sh = S.share[k];
     if (S.pend && S.pend[k] && sh.owner && sh.owner.u !== meU()) { delete S.pend[k]; savePend(); } // وصلت حالتنا (أو أخذها غيرنا)
     let c = shareOwn().get(k);
@@ -261,7 +276,10 @@ const shareHost = {
       if (S.pend && S.pend[k]) { delete S.pend[k]; savePend(); }
       c = shareOwn().get(k);
       await processInbox('xfer:' + k.slice(4));
-    } else if (c) {
+    } else if (c && C.role !== 'head' && sh.owner && sh.owner.u && sh.owner.u !== meU()) {
+      // الشعبة لمعلم آخر (أخذها قبلي): لا نكتب بياناته فوق صفي ولا العكس — صفي يبقى خاصًا عندي
+      await detachSolo(c, sh.owner);
+    } else if (c && !meta.seen) {
       if (JSON.stringify(c.names) !== JSON.stringify(sh.names)) { c.names = sh.names.slice(); await localStore.saveClasses(S.classes); cloudTouch('classes'); }
       S.grades[c.id] = localStore.sanitizeClassData(sh.data);
       await localStore.saveGrades(c.id, S.grades[c.id]);
@@ -271,10 +289,12 @@ const shareHost = {
     }
     if (route().name !== 'live') softRender();
   },
-  seen(k, v, meta) { return shareHost.apply(k, v, meta); },
+  seen(k, v, meta) { return shareHost.apply(k, v, { ...meta, seen: true }); },
+  // أُرسل بنجاح: نسخة الشعبة في الخادم الآن = ما أرسله هذا الجهاز (تحرير الشعبة لاحقًا يُبنى منها لا من نسخة أقدم)
+  pushed(k, v) { if (k.startsWith('sec:') && v && typeof v === 'object' && Array.isArray(v.names)) setShare(k, v, meU()); },
   loadMeta: async () => (C.session && C.session.eph ? C.shareMem : await localStore.getMeta('shareSync')),
   saveMeta: async (m) => { if (C.session && C.session.eph) C.shareMem = JSON.parse(JSON.stringify(m)); else await localStore.setMeta('shareSync', JSON.parse(JSON.stringify(m))); },
-  onState: () => {},
+  onState: (s) => { if (s === 'ok') subsCheckPending(); }, // رجع الاتصال: نتيجة القبول/الطلب المعلّق
   onAuthLost: () => {},
   onOpen: () => sendPresence(true),
   async onMessage(m) {
@@ -282,6 +302,7 @@ const shareHost = {
     const out = [];
     for (const x of (m.presence || []).slice(0, 200)) {
       if (!x || !x.u || !x.p) continue;
+      if (!C.share) return;
       const v = await C.share.openLive('presence', x.p);
       if (v && typeof v === 'object') out.push({ u: String(x.u), t: Number(x.t) || 0, name: String(v.name || x.u).slice(0, 80), screen: String(v.screen || ''), cls: String(v.cls || '').slice(0, 100), w: v.w, kind: String(v.kind || ''), at: Number(v.at) || 0, role: v.role === 'head' ? 'head' : 'teacher' });
     }
@@ -305,7 +326,7 @@ function sendPresence(force = false) {
   const key = JSON.stringify(st);
   if (!force && key === presenceLast) return;
   clearTimeout(presenceTimer);
-  presenceTimer = setTimeout(async () => { if (await C.share.sendLive('presence', st)) presenceLast = key; }, force ? 0 : 400);
+  presenceTimer = setTimeout(async () => { const sh = C.share; if (sh && await sh.sendLive('presence', st)) presenceLast = key; }, force ? 0 : 400); // قد تتوقف الشعب قبل موعده
 }
 setInterval(() => sendPresence(true), 60 * 1000);
 let shareCacheTimer = 0;
@@ -313,6 +334,15 @@ function saveShareCache() {
   if (C.session && C.session.eph) return;
   clearTimeout(shareCacheTimer);
   shareCacheTimer = setTimeout(() => { localStore.setMeta('shareCache', S.share).catch(() => {}); }, 400);
+}
+/** الشعبة محجوزة لمعلم آخر (أخذها قبلي): صفي بنفس الاسم يبقى عندي بطلابه ودرجاته كصف خاص
+ *  (solo) — لا يُربط بالشعبة المشتركة ولا يُرسل لها، وبيانات صاحبها لا تُكتب فوقه. */
+async function detachSolo(c, owner) {
+  if (!c || c.solo) return;
+  c.solo = true; // فورًا (قبل أي انتظار): لا يُرسل ولا يُفصل مرتين
+  await saveClassesNow();
+  toast(T`«${c.label}» محجوزة لـ ${(owner && (owner.name || owner.u)) || ''} — صفك بقى خاص فيك وما ينرسل للشعبة`, { err: true, ms: 9000 });
+  softRender();
 }
 // ===== صندوق الوارد: طلاب منقولون لشعبتي (يصلون تلقائيًا بدرجاتهم) =====
 async function processInbox(k) {
@@ -434,8 +464,13 @@ async function startShareNow() {
   if (!S.share || !Object.keys(S.share).length) S.share = (C.session.eph ? null : S.meta.shareCache) || {};
   if (!S.sdocs || !Object.keys(S.sdocs).length) S.sdocs = (C.session.eph ? null : S.meta.sdocsCache) || {};
   if (!S.pend || !Object.keys(S.pend).length) S.pend = (C.session.eph ? null : S.meta.sharePend) || {};
+  // طلبات الاحتياط: ما كان معروفًا قبل لا يظهر كرسالة جديدة (والدخول الأول بلا نسخة محفوظة لا يُغرق المعلم بالرسائل)
+  C.subsSeen = new Set(); C.subsTaken = new Map(); C.subsDeclined = new Set(); C.subsGone = new Set();
+  noteSubs(false);
+  C.subsPrimed = !!S.sdocs[SUBS];
   C.share = new cloud.CloudSync(C.session, key, shareHost, cloud.SHARED_PATHS);
   await C.share.start();
+  if (C.share && C.share.lastOk) C.subsPrimed = true; // السحب الأول تم (حتى لو لا يوجد مستند طلبات بعد)
   registerStaff();
   for (const k of Object.keys(S.sdocs)) if (k.startsWith('xfer:')) await processInbox(k);
   softRender();
@@ -454,6 +489,24 @@ async function resetShareCache() {
 // ===== القسم: كل قسم له شعبه (نفس الفصل يأخذه معلم من كل قسم) =====
 const deptName = (id) => { const d = CONFIG.departments.find((x) => x.id === id); return d ? (lang() === 'en' ? d.en : d.ar) : ''; };
 function askDept() { if (C.session && C.dept === '' && !REMOTE && !hasSheet()) openDeptSheet(true); }
+/** المادة تتبع القسم إن كانت فارغة أو الافتراضية أو اسم قسم آخر (لا نغيّر مادة كتبها المعلم بنفسه). تُحفظ دائمًا بالعربي (تدخل كشف الإكسل الرسمي) وتُعرض مترجمة. */
+async function applyDeptSubject(id) {
+  const d = CONFIG.departments.find((x) => x.id === id);
+  if (!d) return false;
+  const known = [...CONFIG.departments.flatMap((x) => [x.ar, x.en]), ...Object.values(CONFIG.defaultSubject)];
+  const cur = S.settings.subject;
+  if (cur && !known.includes(cur)) return false;
+  if (cur === d.ar) return false;
+  S.settings.subject = d.ar;
+  await store.saveSettings(S.settings);
+  return true;
+}
+/** اسم المادة للعرض: الأسماء الجاهزة (أقسام/الحاسوب) تُترجم في الواجهة الإنجليزية، وما كتبه المعلم يبقى كما هو. */
+function subjectLabel(v) {
+  if (lang() !== 'en' || !v) return v || '';
+  const d = CONFIG.departments.find((x) => x.ar === v);
+  return d ? d.en : v;
+}
 /** يغيّر القسم: يحرر شعبه في القسم القديم (إن أمكن)، ثم يبدأ شعب القسم الجديد. false = بلا إنترنت. */
 async function changeDept(id) {
   const old = C.dept;
@@ -470,10 +523,10 @@ async function changeDept(id) {
   C.dept = id; C.session.dept = id;
   if (r.role) { C.role = r.role === 'head' ? 'head' : 'teacher'; C.session.role = C.role; }
   cloud.saveSession(C.session);
-  // المادة: تتبع القسم إن كانت فارغة أو اسم قسم (لا نغيّر مادة كتبها المعلم بنفسه)
-  const known = [...CONFIG.departments.flatMap((d) => [d.ar, d.en]), ...Object.values(CONFIG.defaultSubject)];
-  if (!S.settings.subject || known.includes(S.settings.subject)) { S.settings.subject = deptName(id); await store.saveSettings(S.settings); }
+  await applyDeptSubject(id);
+  if (id === 'cs') autoPlans();
   await startShare();
+  if (S.meta.timetable) syncReminders().catch(() => {});
   return true;
 }
 function openDeptSheet(first = false) {
@@ -489,7 +542,7 @@ function openDeptSheet(first = false) {
     if (!b || busy) return;
     const id = b.dataset.dept;
     if (id === C.dept) { sh.close(); return; }
-    if (C.dept && !(await confirmDialog({ title: T`تغيير قسمك إلى «${deptName(id)}»؟`, text: tr('شعبك المحجوزة في قسمك الحالي تصير متاحة لغيرك، وتظهر لك شعب القسم الجديد. درجاتك على جهازك ما تتأثر.'), ok: tr('تغيير') }))) return;
+    if (C.dept && !(await confirmDialog({ title: T`تغيير قسمك إلى «${deptName(id)}»؟`, text: tr('شعبك المحجوزة في قسمك الحالي تصير متاحة لغيرك، وتظهر لك شعب القسم الجديد. درجاتك على جهازك ما تتأثر.') + (C.role === 'head' ? '\n\n' + tr('تنبيه: بتفقد صلاحية رئيس القسم، ولا يرجّعها لك إلا مسؤول التطبيق.') : ''), ok: tr('تغيير'), danger: C.role === 'head' }))) return;
     busy = true; b.disabled = true;
     const ok = await changeDept(id);
     busy = false; b.disabled = false;
@@ -550,7 +603,48 @@ function paintCloud() {
   const st = document.querySelector('[data-cloud-state]');
   if (st) st.textContent = tr(CLOUD_TEXT[C.state] || '');
 }
+// ===== صاحب بيانات الجهاز: دخول بحساب ثاني على نفس الجوال لا يرفع صفوف الحساب السابق بلا سؤال =====
+// الافتراضي «لا»: تُحفظ صفوف الحساب السابق جانبًا على الجهاز (aside:<اسمه>) وترجع له إذا دخل بحسابه، والحساب الجديد يبدأ بصفوفه هو.
+async function guardAccountData(u) {
+  const prev = S.meta.dataOwner || '';
+  if (prev === u) return;
+  if (prev && S.classes.length) {
+    const ok = await confirmDialog({ title: tr('في هالجهاز صفوف حساب ثاني — تنضاف لحسابك؟'), text: T`الصفوف اللي على هذا الجهاز تخص حساب «${prev}». «لا» = تنحفظ جانبًا على الجهاز وترجع له إذا دخل بحسابه، وحسابك يبدأ بصفوفه هو فقط.`, ok: tr('نعم، أضفها لحسابي'), cancel: tr('لا، خلها منفصلة') });
+    if (!ok) await stashAccountData(prev);
+  }
+  if (!S.classes.length) await restoreAccountData(u);
+  S.meta.dataOwner = u;
+  await localStore.setMeta('dataOwner', u).catch(() => {});
+}
+async function stashAccountData(u) {
+  if (S.dirty && S.dirty.size) await flushSave();
+  let box = null; try { box = await localStore.getMeta('aside:' + u); } catch { box = null; }
+  if (!box || !Array.isArray(box.classes)) box = { classes: [], grades: {} };
+  for (const c of S.classes) { box.classes.push(JSON.parse(JSON.stringify(c))); box.grades[c.id] = JSON.parse(JSON.stringify(dataOf(c.id))); }
+  box.settings = pickTeacher(S.settings); box.at = Date.now();
+  await localStore.setMeta('aside:' + u, box);
+  for (const c of S.classes) await localStore.deleteGrades(c.id);
+  S.classes = []; S.grades = {};
+  await localStore.saveClasses([]);
+  for (const k of ['teacher', 'subject', 'year']) S.settings[k] = '';
+  S.settings.liveIssueHidden = {};
+  await localStore.saveSettings(S.settings);
+  // نسخة الشعب المشتركة وطلباتها المعلّقة تخص الحساب السابق
+  S.share = {}; S.sdocs = {}; S.pend = {};
+  for (const k of ['shareCache', 'sdocsCache', 'sharePend', 'shareSync']) { S.meta[k] = null; await localStore.setMeta(k, null).catch(() => {}); }
+}
+async function restoreAccountData(u) {
+  let box = null; try { box = await localStore.getMeta('aside:' + u); } catch { box = null; }
+  if (!box || !Array.isArray(box.classes) || !box.classes.length) return;
+  S.classes = box.classes;
+  for (const c of S.classes) { S.grades[c.id] = localStore.sanitizeClassData((box.grades || {})[c.id]); await localStore.saveGrades(c.id, S.grades[c.id]); }
+  await localStore.saveClasses(S.classes);
+  Object.assign(S.settings, pickTeacher(box.settings || {}));
+  await localStore.saveSettings(S.settings);
+  await localStore.setMeta('aside:' + u, null);
+}
 async function startCloud(session, key) {
+  if (!session.eph) await guardAccountData(session.u);
   C.session = session;
   C.role = session.role === 'head' ? 'head' : 'teacher';
   C.dept = typeof session.dept === 'string' ? session.dept : undefined; // undefined: جلسة قبل الأقسام — نعرفه من الخادم
@@ -591,8 +685,14 @@ async function startCloud(session, key) {
     if (me && typeof me.dept === 'string' && me.dept !== C.dept) { // القسم تغيّر من جهاز ثاني (أو جلسة قديمة)
       if (C.dept !== undefined && C.share) { stopShare(); again = true; }
       C.dept = me.dept; session.dept = me.dept; keepSession(session);
+      if (S.meta.timetable) syncReminders().catch(() => {}); // القسم يحدد هل جدول المدرسة له
     }
     if (C.dept === undefined) C.dept = 'cs'; // بلا إنترنت وجلسة قديمة: كل الحسابات قبل الأقسام للحاسوب
+    if (C.dept) { // القسم صار معروفًا (دخول بحساب في قسم آخر): المادة وخطط الدروس تتبعه
+      const sub = await applyDeptSubject(C.dept).catch(() => false);
+      const pl = C.dept === 'cs' ? autoPlans() : 0;
+      if (sub || pl) render();
+    }
     if (me) {
       const rs = !!me.resetter;
       if ((me.role && me.role !== C.role) || rs !== !!C.resetter) { if (me.role) { C.role = me.role; session.role = me.role; keepSession(session); } C.resetter = rs; render(); }
@@ -628,24 +728,32 @@ function deskDeadline() {
   return { at: (Number(C.session.t) || Date.now()) + DESK_SESSION_MS, lesson: null };
 }
 function cloudLeftMs() { return C.session && DESK_WEB ? Math.max(0, deskDeadline().at - Date.now()) : Infinity; }
+const railTip = () => C.session && deskDeadline().lesson
+  ? (C.session.ext ? tr('تخرج بعد انتهاء التمديد') : tr('تخرج مع نهاية حصتك — وتقدر تمدد ربع ساعة'))
+  : tr('تخرج تلقائيًا من حسابك بعد ساعة ونصف من الدخول');
 function askLessonEnd(label) {
-  let n = LESSON_ANSWER_S; let done = false;
+  // وقت بدء السؤال يُحفظ في الجلسة: لو أُعيد تحميل الصفحة يكمل العدّ التنازلي بدل أن يبدأ من ٣٠
+  if (!C.session.askAt) { C.session.askAt = Date.now(); cloud.saveSession(C.session); }
+  const left = () => Math.ceil((C.session.askAt + LESSON_ANSWER_S * 1000 - Date.now()) / 1000);
+  let n = Math.min(LESSON_ANSWER_S, left()); let done = false;
   const s = openSheet(T`<div class="lesson-end" data-testid="lesson-end">
       <h2>انتهت الحصة${label ? ` — ${esc(label)}` : ''}</h2>
       <p>تبي تخرج من حسابك الحين، أو تمدد ربع ساعة تكمل فيها الرصد؟ تعديلاتك كلها محفوظة.</p>
-      <p class="le-count">تخرج تلقائيًا بعد <b class="num" data-le-n>${ar(n)}</b> ثانية</p>
-      <div class="actions"><button type="button" class="btn" data-le="ext">${icon('plus')} تمديد ١٥ دقيقة</button><button type="button" class="btn primary" data-le="out" autofocus>${icon('logout')} خروج الآن</button></div>
-    </div>`, { label: tr('انتهت الحصة') });
+      <p class="le-count num" data-le-n>${T`تخرج تلقائيًا بعد ${ar(Math.max(0, n))} ثانية`}</p>
+      <div class="actions"><button type="button" class="btn" data-le="ext">${icon('plus')} ${T`تمديد ${ar(15)} دقيقة`}</button><button type="button" class="btn primary" data-le="out" autofocus>${icon('logout')} خروج الآن</button></div>
+    </div>`, { label: tr('انتهت الحصة'), modal: true });
   const finish = (choice) => {
     if (done) return; done = true; clearInterval(tick);
     if (choice === 'ext') {
-      C.session.ext = true; cloud.saveSession(C.session); warned5 = false;
+      C.session.ext = true; delete C.session.askAt; cloud.saveSession(C.session); warned5 = false;
+      const rt = document.querySelector('.ra-timer'); if (rt) rt.title = railTip();
       s.close(); toast(tr('تم التمديد ربع ساعة ✓ — بعدها تخرج تلقائيًا.'), { ms: 6000 });
-    } else { s.close(); cloudLogout(true); }
+    } else { s.close(); cloudLogout(true, true, choice === 'out' ? 'out' : 'lesson'); }
   };
   // بلا رد (حتى لو أُغلقت النافذة): خروج بعد ٣٠ ثانية
-  const tick = setInterval(() => { n--; const el = s.sheet.querySelector('[data-le-n]'); if (el) el.textContent = ar(Math.max(0, n)); if (n <= 0) finish('out'); }, 1000);
+  const tick = setInterval(() => { n = left(); const el = s.sheet.querySelector('[data-le-n]'); if (el) el.innerHTML = T`تخرج تلقائيًا بعد ${ar(Math.max(0, n))} ثانية`; if (n <= 0) finish('timeout'); }, 1000);
   s.sheet.addEventListener('click', (e) => { const b = e.target.closest('[data-le]'); if (b) finish(b.dataset.le); });
+  if (n <= 0) finish('timeout');
 }
 function fmtLeft(ms) {
   const sec = Math.ceil(ms / 1000);
@@ -665,24 +773,27 @@ setInterval(() => {
   }
   if (left > 0) return;
   if (ask) { if (!C.endAsked) { C.endAsked = true; askLessonEnd(dl.lesson.label); } return; }
-  cloudLogout(true);
+  cloudLogout(true, true, dl.lesson ? 'lesson' : '1');
 }, 1000);
-async function cloudLogout(auto = false) {
+async function cloudLogout(auto = false, ended = true, why = '1') { // ended=false: خروج طلبه المعلم بنفسه (بلا رسالة «خرجت تلقائيًا»)
   const eph = C.session && C.session.eph;
   if (auto) {
     if (C.loggingOut) return;
     C.loggingOut = true;
     try { if (C.share) await Promise.race([C.share.settle(5000), new Promise((r) => setTimeout(r, 6000))]); } catch { /* */ }
+    // طلب احتياط لم يصل الخادم بعد: الجلسة المؤقتة تُمسح بالخروج فيضيع الطلب — لا نخرج حتى يصل (ثم نخرج تلقائيًا)
+    if (eph && await subsBlockLogout({ ended })) { C.loggingOut = false; return; }
     stopShare();
     try { if (C.sync) { await Promise.race([C.sync.settle(8000), new Promise((r) => setTimeout(r, 9000))]); await C.sync.logout(); } } catch { /* */ }
     cloud.clearSession();
-    try { sessionStorage.setItem('gfu-cloud-ended', '1'); } catch { /* */ }
+    if (ended) { try { sessionStorage.setItem('gfu-cloud-ended', why); } catch { /* */ } }
     if (!toPcHome()) location.reload();
     return;
   }
   const ok = await confirmDialog({ title: tr('الخروج من الحساب؟'), text: eph ? tr('تُمسح درجاتك من هذا الكمبيوتر، وتبقى محفوظة في حسابك وجوالك.') : tr('تبقى درجاتك على هذا الجهاز، وتتوقف المزامنة حتى تسجّل الدخول مرة ثانية.'), ok: tr('خروج') });
   if (!ok) return;
   if (C.share) { try { await C.share.flush(); } catch { /* */ } }
+  if (eph && await subsBlockLogout()) return;
   stopShare();
   if (C.sync) { await C.sync.flush(); await C.sync.logout(); }
   C.sync = null;
@@ -708,7 +819,7 @@ function bindLoginForm(box, onDone = () => {}) {
   box.addEventListener('click', (e) => {
     const f = e.target.closest('[data-cl-forgot]');
     if (!f) return;
-    f.outerHTML = T`<div class="alert info">${icon('info')}<div class="grow"><p style="margin:0"><b>اسم المستخدم:</b> مكتوب في جوالك في «الإعدادات ← الحساب والمزامنة»، ويتعبّى هنا تلقائيًا على الجهاز اللي دخلت منه قبل.<br><b>نسيت كلمة السر أو الاسم؟</b> كلّم مسؤول التطبيق: يرجّع حسابك بكلمة السر المبدئية، وتختار كلمة جديدة. درجاتك ما تضيع لأنها محفوظة في جوالك وترتفع من جديد.</p></div></div>`;
+    f.outerHTML = T`<div class="alert info">${icon('info')}<div class="grow"><p style="margin:0"><b>اسم المستخدم:</b> مكتوب في جوالك في «الإعدادات ← الحساب والمزامنة»، ويتعبّى هنا تلقائيًا على الجهاز اللي دخلت منه قبل.<br><b>نسيت كلمة السر أو الاسم؟</b> كلّم مسؤول التطبيق أو مسؤول كلمات السر في قسمك: يرجّع حسابك بكلمة السر المبدئية، وتختار كلمة جديدة. درجاتك ما تضيع لأنها محفوظة في جوالك وترتفع من جديد.</p></div></div>`;
   });
   box.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -720,7 +831,9 @@ function bindLoginForm(box, onDone = () => {}) {
     btn.disabled = true; btn.textContent = tr('جارٍ التحقق…');
     try {
       // الآيفون يتذكّر الدخول؛ الكمبيوتر جلسة مؤقتة في هذا التبويب فقط
+      const lastU = cloud.lastUser(); // آخر حساب دخل من هذا الجهاز (قبل ما يُكتب فوقه): صاحب الصفوف هنا إن لم يُعرف
       const r = await cloud.signIn({ user, password: pass, remember: !DESK_WEB });
+      if (!S.meta.dataOwner && lastU) S.meta.dataOwner = lastU;
       onDone();
       if (DESK_WEB) { location.reload(); return; } // نبدأ من ذاكرة فارغة بلا لمس بيانات هذا الجهاز
       await localStore.setMeta('cloudKey', r.key);
@@ -809,7 +922,10 @@ async function loadBundledTimetable() {
     softRender();
   } catch { /* بلا جدول مضمّن */ }
 }
-function ttList() { return S.settings.ttAuto !== false ? entriesFor(S.meta.timetable, S.classes) : []; }
+// جدول المدرسة هو جدول قسم الحاسوب: معلم قسم آخر عنده نفس الشعب (الثامن / 4) لكن حصصها ليست حصصه —
+// فلا يُستعمل إلا لحساب من قسم الحاسوب، أو بلا حساب (أندرويد بلا حساب). الحصص اليدوية تعمل للجميع.
+function ttApplies() { return !C.session || C.dept === undefined || C.dept === 'cs'; }
+function ttList() { return S.settings.ttAuto !== false && ttApplies() ? entriesFor(S.meta.timetable, S.classes) : []; }
 // كل الحصص: المضافة يدويًا + جدول المدرسة (اليدوي يغلب إن تطابق اليوم والوقت)
 function allEntries() {
   const manual = scheduleList();
@@ -892,9 +1008,12 @@ async function saveSchoolPick(p) {
     added++;
   }
   await saveClassesNow();
-  toast(found ? T`أُضيفت ${ar(added)} شعبة إلى صفوفك ✓ — ومعها درجاتها السابقة (${ar(found)})` : T`أُضيفت ${ar(added)} شعبة إلى صفوفك ✓`);
+  { const sc = added === 1 ? tr('شعبة واحدة') : added === 2 ? tr('شعبتان') : added >= 3 && added <= 10 ? T`${ar(added)} شعب` : T`${ar(added)} شعبة`;
+    toast(found ? T`أُضيفت ${sc} إلى صفوفك ✓ — ومعها درجاتها السابقة (${ar(found)})` : T`أُضيفت ${sc} إلى صفوفك ✓`); }
   S.stack = [{ name: 'home', p: {} }];
   render({ scrollTop: true });
+  // طلاب نُقلوا للشعبة قبل ما يكون لها معلم: يصلون الآن (بلا انتظار إعادة فتح التطبيق)
+  if (added && C.share) for (const k of shareOwn().keys()) await processInbox('xfer:' + k.slice(4));
 }
 
 // أول دخول (أو من الإعدادات): يختار المعلم اسم المستخدم وكلمة السر بنفسه
@@ -928,7 +1047,7 @@ function openAccountSheet(first = false) {
       s.close();
       C.sync = null;
       if (r.session.eph) C.memMeta = null;
-      else { await localStore.setMeta('cloudKey', r.key); await localStore.setMeta('cloudSync', null); }
+      else { await localStore.setMeta('cloudKey', r.key); await localStore.setMeta('cloudSync', null); S.meta.dataOwner = r.session.u; await localStore.setMeta('dataOwner', r.session.u).catch(() => {}); } // نفس المعلم باسم جديد
       await startCloud(r.session, r.key);
       render();
       toast(T`تم ✓ اسم المستخدم: ${r.session.u}`, { ms: 6000 });
@@ -946,7 +1065,7 @@ function softRender() {
   if (a && a.matches && a.matches('input, textarea, select') && main().contains(a)) { S.pendingRender = true; return; }
   render();
 }
-document.addEventListener('focusout', () => { if (S.pendingRender) { S.pendingRender = false; setTimeout(() => { if (!document.activeElement || !document.activeElement.matches('input, textarea, select')) render(); }, 50); } });
+document.addEventListener('focusout', () => { if (S.pendingRender) { S.pendingRender = false; setTimeout(() => whenIdle(() => { if (!document.activeElement || !document.activeElement.matches('input, textarea, select')) render(); }), 50); } });
 
 const CRIT = CONFIG.criteria.map((c) => ({ ...c, label: trCrit(c.label), short: trCrit(c.short) }));
 const FINS = CONFIG.finals.map((f) => ({ ...f, label: trCrit(f.label), short: f.short ? trCrit(f.short) : f.short }));
@@ -1061,6 +1180,7 @@ function fillLessons(c, overwrite = false) {
 // تلقائيًا: مرة واحدة لكل صف (الصفوف الجديدة أيضًا) — لا تعيد ما مسحه المعلم بنفسه
 function autoPlans() {
   if (REMOTE || !S.booted) return 0;
+  if (C.session && C.dept !== 'cs') return 0; // خطط الدروس الجاهزة لقسم الحاسوب فقط (أو بلا حساب)
   const done = new Set(Array.isArray(S.meta.planDone) ? S.meta.planDone : []);
   let n = 0; let changed = false;
   for (const c of S.classes) {
@@ -1184,7 +1304,7 @@ const afterRender = {};
 
 function shareBarHTML() {
   if (REMOTE || route().name === 'live' || !['connected', 'resuming', 'lost'].includes(L.phase)) return '';
-  const txt = L.phase === 'connected' ? tr('الكمبيوتر متصل') : L.phase === 'resuming' ? tr('جارٍ إعادة الاتصال بالكمبيوتر…') : tr('انقطع الاتصال بالكمبيوتر');
+  const txt = L.phase === 'connected' ? tr('الكمبيوتر متصل') : L.phase === 'resuming' && !resumeSlow() ? tr('جارٍ إعادة الاتصال بالكمبيوتر…') : tr('انقطع الاتصال بالكمبيوتر');
   return T`<div class="share-bar ${L.phase}" data-share-bar><span class="dot"></span><button type="button" class="share-txt" data-act="nav" data-to="live">${txt}</button><button type="button" class="share-stop" data-act="live-stop-quick">إيقاف المشاركة</button></div>`;
 }
 function renderShareBar() {
@@ -1220,7 +1340,7 @@ function renderNav() {
           <button type="button" class="ra-user" data-act="nav" data-to="settings" title="${user}"><span class="ra-avatar">${icon('user')}</span><span class="tab-label" dir="ltr">${user}</span></button>
           ${DESK_WEB ? T`<button type="button" class="ra-logout" data-act="cloud-logout" title="${tr('تسجيل الخروج')}" aria-label="${tr('تسجيل الخروج')}">${icon('logout')}</button>` : ''}
         </div>
-        ${DESK_WEB ? T`<div class="ra-timer tab-label" title="${C.session && deskDeadline().lesson ? tr('تخرج مع نهاية حصتك — وتقدر تمدد ربع ساعة') : tr('تخرج تلقائيًا من حسابك بعد ساعة ونصف من الدخول')}"><span>خروج تلقائي بعد</span><b class="num" data-cloud-timer dir="ltr">${fmtLeft(cloudLeftMs())}</b></div>` : ''}
+        ${DESK_WEB ? T`<div class="ra-timer tab-label" title="${railTip()}"><span>خروج تلقائي بعد</span><b class="num" data-cloud-timer dir="ltr">${fmtLeft(cloudLeftMs())}</b></div>` : ''}
       </div>`
     : T`<button type="button" class="tab rail-acct login" data-act="cloud-login" title="${tr('تسجيل الدخول')}"><span class="tab-ico">${icon('user')}</span><span class="tab-label">تسجيل الدخول</span></button>`;
   const foot = REMOTE ? T`<span class="remote-note">${icon('phone')} <span><b>متصل بجوالك</b> — كل التعديلات تُحفظ في جوالك</span></span>`
@@ -1271,6 +1391,7 @@ const ART_USERS = `<svg class="art" viewBox="0 0 200 150" aria-hidden="true">
 function homeAlerts() {
   const st = S.settings;
   const alerts = [];
+  if (!REMOTE) for (const r of openSubsForMe()) alerts.push(['sub-' + r.id, subAlertHTML(r)]); // طلبات احتياط من زملاء القسم
   if (!REMOTE && platform.isIOS && !platform.isStandalone) {
     alerts.push(['install-ios', T`<div class="alert warn">${icon('warn')}<div class="grow"><strong>ثبّت التطبيق على الشاشة الرئيسية</strong><p>في وضع المتصفح قد يمسح آيفون البيانات. أضِفه للشاشة الرئيسية لحماية أفضل.</p><button type="button" class="btn sm soft" data-act="go" data-to="guide">اعرض الطريقة</button></div></div>`]);
   }
@@ -1314,6 +1435,461 @@ function homeAlerts() {
   if (changed && !REMOTE) { S.meta.notifAt = at; S.meta.notifSeen = seen; store.setMeta('notifAt', at).catch(() => {}); store.setMeta('notifSeen', seen).catch(() => {}); }
   return { list: alerts.map(([id, html]) => ({ id, html, at: at[id] || Date.now() })).sort((x, y) => y.at - x.at), backupOk, unread: alerts.filter(([id]) => !seen[id]).length };
 }
+// ===================== الاحتياط: «حصصي» اليوم/بكرة، «بغيب بكرة؟»، «استئذان طارئ» =====================
+// تنسيق فقط (لا ينقل درجات ولا شعب). مستند مشترك مشفّر برمز المدرسة (مثل dept:staff): dept:subs = {id: طلب}
+// الطلب: {id, kind:'absent'|'urgent', from:{u,name}, date:'YYYY-MM-DD', lessons:[{p,span,t,end,label,sec}], to:{u,name}|null,
+//         reason, at, takenBy:{u,name,at}|null, declined:[u], cancelled}
+// أول من يقبل يأخذه: الدمج في cloud.js (mergeSubs) يُبقي «أخذها» الموجود في الخادم، وبعد القبول ننتظر تأكيد الخادم ثم نتحقق.
+const SUBS = 'dept:subs';
+const SUBS_KEEP_DAYS = 3;
+const SUBS_BUSY = new Set();
+// ما لم يصل الخادم بعد (بلا إنترنت): طلبات أرسلتها، وقبول ينتظر التأكيد — نبلّغ بالنتيجة أول ما يوصل
+const SUBS_PEND = { sent: new Set(), accept: new Set() };
+const pad2 = (n) => String(n).padStart(2, '0');
+const dayKeyOf = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const dateOfKey = (k) => { const [y, m, d] = String(k).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); };
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const isSchoolDay = (d) => SCHOOL_DAYS.includes(d.getDay());
+function nextSchoolDay(d) { let x = addDays(d, 1); for (let i = 0; i < 7 && !isSchoolDay(x); i++) x = addDays(x, 1); return x; }
+const nowHM = () => { const d = new Date(); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+const todayK = () => dayKeyOf(new Date());
+const listSep = () => (lang() === 'en' ? ', ' : '، ');
+/** «اليوم» / «بكرة» / اسم اليوم */
+function dayWord(key) {
+  const t = new Date();
+  if (key === dayKeyOf(t)) return tr('اليوم');
+  if (key === dayKeyOf(addDays(t, 1))) return tr('بكرة');
+  return tr(DAYS[dateOfKey(key).getDay()]);
+}
+/** عنوان اليوم في الاختيار: «اليوم» / «بكرة · الأحد» / «الأحد» */
+function dayLabel(key) {
+  const t = new Date();
+  const wd = tr(DAYS[dateOfKey(key).getDay()]);
+  if (key === dayKeyOf(t)) return tr('اليوم');
+  if (key === dayKeyOf(addDays(t, 1))) return T`بكرة · ${wd}`;
+  return wd;
+}
+function hmPlus(hm, min) { const [h, m] = String(hm).split(':').map(Number); const x = h * 60 + m + min; return `${pad2(Math.floor(x / 60) % 24)}:${pad2(x % 60)}`; }
+function lessonEnd(e) {
+  if (e.end) return e.end;
+  const b = e.period ? CONFIG.bells[e.period + (e.span === 2 ? 2 : 1) - 2] : null;
+  return b ? b[1] : hmPlus(e.time, LESSON_MINUTES);
+}
+const lessonId = (x) => x.t + '|' + x.label;
+/** حصصي في يوم: من جدول المدرسة والمضافة يدويًا (الاجتماع يظهر بلا طلب احتياط) */
+function myLessons(key) {
+  const wd = dateOfKey(key).getDay();
+  return allEntries().filter((e) => e.day === wd).map((e) => {
+    const c = e.classId ? cls(e.classId) : null;
+    return { p: e.period || null, span: e.span === 2 ? 2 : 1, t: e.time, end: lessonEnd(e), label: entryLabel(e), sec: c ? sectionOf(c.label) || '' : '', meet: e.kind === 'meeting' };
+  }).sort((a, b) => a.t.localeCompare(b.t));
+}
+const lessonPer = (x) => (x.p ? periodText({ period: x.p, span: x.span }) : ar(x.t));
+const lessonsText = (ls) => ls.map((x) => `${x.label} · ${lessonPer(x)}`).join(listSep());
+function countText(n) { return n === 1 ? tr('حصة واحدة') : n === 2 ? tr('حصتين') : T`${ar(n)} حصص`; }
+const subSpan = (r) => r.lessons.reduce((a, x) => a + (x.span || 1), 0);
+const clipWho = (o) => (o && typeof o === 'object' && o.u ? { u: String(o.u).slice(0, 40), name: String(o.name || o.u).slice(0, 80) } : null);
+const HM_RE = /^\d{2}:\d{2}$/;
+/** كل الطلبات (منظّفة — المستند يكتبه أكثر من جهاز) */
+function subsList() {
+  const doc = S.sdocs && S.sdocs[SUBS];
+  if (!doc || typeof doc !== 'object') return [];
+  const out = [];
+  for (const [id, r] of Object.entries(doc)) {
+    if (!r || typeof r !== 'object' || !/^\d{4}-\d{2}-\d{2}$/.test(String(r.date)) || !Array.isArray(r.lessons)) continue;
+    const from = clipWho(r.from);
+    const lessons = r.lessons.slice(0, 12).filter((x) => x && HM_RE.test(String(x.t))).map((x) => ({ p: Number.isInteger(Number(x.p)) && Number(x.p) > 0 ? Math.min(12, Number(x.p)) : null, span: Number(x.span) === 2 ? 2 : 1, t: String(x.t), end: HM_RE.test(String(x.end)) ? String(x.end) : String(x.t), label: String(x.label || '').slice(0, 100), sec: String(x.sec || '').slice(0, 8) }));
+    if (!from || !lessons.length) continue;
+    const round = Number.isInteger(r.round) && r.round > 0 ? r.round : 0; // يزيد مع كل «أعتذر عنها» بعد القبول
+    const taker = r.takenBy && typeof r.takenBy === 'object' && (Number(r.takenBy.round) || 0) >= round ? clipWho(r.takenBy) : null;
+    out.push({ id: String(id).slice(0, 40), kind: r.kind === 'urgent' ? 'urgent' : 'absent', from, date: String(r.date), lessons, to: clipWho(r.to), reason: String(r.reason || '').slice(0, 120), at: Number(r.at) || 0, round, takenBy: taker, declined: Array.isArray(r.declined) ? r.declined.map(String) : [], cancelled: !!r.cancelled });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.lessons[0].t.localeCompare(b.lessons[0].t) || a.at - b.at);
+}
+/** انتهى وقته: يوم مضى، أو اليوم وكل حصصه خلصت */
+const subOver = (r) => r.date < todayK() || (r.date === todayK() && !r.lessons.some((x) => x.end > nowHM()));
+/** طلبات مفتوحة لي: من زميل، لم يأخذها أحد ولم تُلغَ — والموجّهة لزميل محدد تظهر له وحده. من اعتذر عنها لا تظهر له
+ *  مرة ثانية (حتى بعد «افتحها للكل» أو بعد ما اعتذر عن حصة قبلها) */
+function openSubsForMe() {
+  const me = meU();
+  if (!me) return [];
+  return subsList().filter((r) => !r.cancelled && !r.takenBy && r.from.u !== me && !subOver(r) && !r.declined.includes(me) && (!r.to || r.to.u === me));
+}
+/** حصص زملاء آخذها احتياطًا (ما خلصت) */
+const myCovers = () => subsList().filter((r) => !r.cancelled && r.takenBy && r.takenBy.u === meU() && r.from.u !== meU() && !subOver(r));
+const mySubs = () => subsList().filter((r) => r.from.u === meU() && !r.cancelled && !subOver(r));
+/** حصص طلبتُ لها احتياطًا في يوم (لا تُطلب مرتين) */
+function requestedIds(key) { const s = new Set(); for (const r of mySubs()) if (r.date === key) for (const x of r.lessons) s.add(lessonId(x)); return s; }
+/** الحصص اللي أقدر أطلب لها احتياطًا: حصص صفوف (لا اجتماعات)، ما خلصت، وما طلبتها قبل */
+function requestableLessons(key) {
+  const req = requestedIds(key);
+  const now = key === todayK() ? nowHM() : '';
+  return myLessons(key).filter((x) => !x.meet && (!now || x.end > now) && !req.has(lessonId(x)));
+}
+/** حصص الاستئذان الطارئ: الحصة الجارية الآن فقط عليها «(الحين)» */
+function urgentLessonsText(r) {
+  const hm = nowHM(); const today = r.date === todayK();
+  return r.lessons.map((x) => `${x.label} · ${lessonPer(x)}${today && x.t <= hm && hm < x.end ? ' ' + tr('(الحين)') : ''}`).join(listSep());
+}
+/** forMe=false: نص لرئيس القسم (الطلب ليس موجّهًا له) */
+function subAlertText(r, forMe = true) {
+  const ls = lessonsText(r.lessons);
+  if (r.kind === 'urgent') return r.to && forMe ? T`استئذان طارئ: ${r.from.name} يطلب منك تغطي حصته — ${urgentLessonsText(r)}` : T`استئذان طارئ: ${r.from.name} — ${urgentLessonsText(r)}`;
+  return r.to && forMe ? T`${r.from.name} يطلب منك تاخذ حصته ${dayWord(r.date)} — ${ls}` : T`طلب احتياط مفتوح: ${r.from.name} غايب ${dayWord(r.date)} — ${ls}`;
+}
+function subBtns(r) {
+  const busy = SUBS_BUSY.has(r.id);
+  return `<button type="button" class="btn primary sub-btn" data-act="sub-accept" data-id="${esc(r.id)}" ${busy ? 'disabled' : ''}>${busy ? esc(tr('جارٍ التأكيد…')) : `${icon('check')} ${esc(tr('أقبلها'))}`}</button>`
+    + (r.to ? `<button type="button" class="btn sub-btn" data-act="sub-decline" data-id="${esc(r.id)}">${esc(tr('أعتذر'))}</button>` : '');
+}
+function subAlertHTML(r) {
+  // عندي حصة (أو احتياط قبلته) في نفس الوقت؟ (تنبيه فقط — القرار للمعلم)
+  const over = (ls) => r.lessons.some((y) => ls.some((x) => x.t < y.end && y.t < x.end));
+  const clash = over(myLessons(r.date).filter((x) => !x.meet));
+  const clashCover = !clash && over(myCovers().filter((q) => q.date === r.date && q.id !== r.id).flatMap((q) => q.lessons));
+  const note = clash ? tr('عندك حصة في نفس الوقت.') : clashCover ? tr('عندك احتياط قبلته في نفس الوقت.') : '';
+  return `<div class="alert ${r.kind === 'urgent' ? 'err' : 'warn'} sub-alert" data-testid="sub-alert" data-sub="${esc(r.id)}">${icon(r.kind === 'urgent' ? 'bolt' : 'calendar')}<div class="grow"><strong>${esc(subAlertText(r))}</strong>${r.reason ? `<p>${esc(r.reason)}</p>` : ''}${note ? `<p class="sub-clash">${esc(note)}</p>` : ''}<div class="row wrap-row sub-btns">${subBtns(r)}</div></div></div>`;
+}
+/** حالة طلبي: «بانتظار…» / «أخذها…» / «اعتذر…» */
+function subStatus(r) {
+  if (r.cancelled) return { cls: 'off', text: tr('أُلغي') };
+  if (r.takenBy) return { cls: 'ok', text: T`أخذها ${r.takenBy.name}` };
+  if (subOver(r)) return { cls: 'off', text: tr('انتهت') }; // خلص وقتها بلا معلم: لا «بانتظار»
+  if (r.to && r.declined.includes(r.to.u)) return { cls: 'no', text: T`اعتذر ${r.to.name}` };
+  if (r.to) return { cls: 'wait', text: T`بانتظار ${r.to.name}` };
+  return { cls: 'wait', text: tr('بانتظار معلم') };
+}
+/** كتابة في مستند الطلبات + حذف القديم (أقدم من ٣ أيام) */
+function subsWrite(fn) {
+  // أول كتابة قبل أي سحب ناجح: ما نعرفه الآن «مقروء»، وما يصل بعدها (قبول زميل لطلبي مثلًا) يستحق رسالة
+  if (!C.subsPrimed) { noteSubs(false); C.subsPrimed = true; }
+  const cur = S.sdocs[SUBS];
+  const doc = cur && typeof cur === 'object' ? { ...cur } : {};
+  fn(doc);
+  const old = dayKeyOf(addDays(new Date(), -SUBS_KEEP_DAYS));
+  for (const [id, r] of Object.entries(doc)) if (!r || typeof r !== 'object' || String(r.date || '') < old) delete doc[id];
+  const ids = Object.keys(doc).sort((a, b) => (Number(doc[a].at) || 0) - (Number(doc[b].at) || 0));
+  for (const id of ids.slice(0, Math.max(0, ids.length - 200))) delete doc[id];
+  sdocTouch(SUBS, doc);
+}
+/** رسائل الطلبات الجديدة (وصل طلب، أخذ زميل طلبي، اعتذر زميل) — show=false: يسجّل الموجود بلا رسائل */
+function noteSubs(show) {
+  const me = meU();
+  if (!me || REMOTE) return;
+  const seen = C.subsSeen || (C.subsSeen = new Set());
+  const taken = C.subsTaken instanceof Map ? C.subsTaken : (C.subsTaken = new Map()); // id ← من أخذ طلبي
+  const declined = C.subsDeclined || (C.subsDeclined = new Set());
+  const gone = C.subsGone || (C.subsGone = new Set()); // كنت آخذها وألغاها صاحبها (رسالة مرة واحدة)
+  const list = subsList();
+  // وصل طلب لي — ورئيس القسم يُبلَّغ بكل استئذان طارئ (حتى الموجّه لزميل)
+  const open = openSubsForMe();
+  const head = C.role === 'head' ? list.filter((r) => r.kind === 'urgent' && !r.cancelled && !r.takenBy && r.from.u !== me && !subOver(r)) : [];
+  for (const r of [...open, ...head]) {
+    if (seen.has(r.id)) continue;
+    seen.add(r.id);
+    if (!show) continue;
+    const forMe = open.includes(r);
+    toast(subAlertText(r, forMe), { ms: r.kind === 'urgent' ? 20000 : 9000, ...(forMe ? { action: { label: tr('أقبلها'), fn: () => acceptSub(r.id) } } : {}) });
+  }
+  for (const r of list) {
+    // أنا آخذ حصته وألغى طلبه (القبول الجاري أو المعلّق يبلّغ بنفسه)
+    if (r.cancelled && r.takenBy && r.takenBy.u === me && r.from.u !== me && !gone.has(r.id)) {
+      gone.add(r.id);
+      if (show && !subOver(r) && !SUBS_BUSY.has(r.id) && !SUBS_PEND.accept.has(r.id)) toast(T`${r.from.name} لغى طلب الاحتياط — الحصة ما عادت عليك`, { ms: 12000 });
+    }
+    if (r.from.u !== me || r.cancelled) continue;
+    const was = taken.get(r.id);
+    if (r.takenBy && (!was || was.u !== r.takenBy.u)) { taken.set(r.id, r.takenBy); if (show) toast(T`${r.takenBy.name} أخذ حصتك ✓ — ${lessonsText(r.lessons)}`, { ms: 9000 }); }
+    else if (!r.takenBy && was) {
+      // اللي أخذها اعتذر عنها: يرجع الطلب (للزميل المحدد ← «اعتذر» وأقدر أفتحه للكل، أو مفتوح للقسم)
+      taken.delete(r.id);
+      const target = r.to && r.to.u === was.u;
+      if (target) declined.add(r.id);
+      if (show && !subOver(r)) toast(target ? T`${was.name} اعتذر عن حصتك — تقدر تفتح الطلب لكل القسم` : T`${was.name} اعتذر عن حصتك — رجع الطلب مفتوح لزملائك`, { ms: 12000 });
+    }
+    if (r.to && r.declined.includes(r.to.u) && !declined.has(r.id)) { declined.add(r.id); if (show && !r.takenBy) toast(T`${r.to.name} اعتذر عن حصتك — تقدر تفتح الطلب لكل القسم`, { ms: 9000 }); }
+  }
+}
+let subsWatchT = 0;
+function subsWatch() { if (!subsWatchT) subsWatchT = setInterval(subsCheckPending, 3000); }
+/** وصل مستند الطلبات للخادم؟ (يحاول الرفع حتى ms) */
+async function subsUpload(ms = 10000) {
+  if (!C.share) return false;
+  try { await C.share.settle(ms); } catch { /* */ }
+  return !!C.share && !C.share.dirty.has(SUBS);
+}
+function subsCheckPending() {
+  if (!SUBS_PEND.sent.size && !SUBS_PEND.accept.size && !C.subsLogoutWanted) { clearInterval(subsWatchT); subsWatchT = 0; return; }
+  if (!C.share || C.share.dirty.has(SUBS)) return;
+  for (const id of SUBS_PEND.accept) subsAcceptResult(id);
+  SUBS_PEND.accept.clear();
+  if (SUBS_PEND.sent.size) {
+    const urgent = subsList().some((r) => SUBS_PEND.sent.has(r.id) && r.kind === 'urgent');
+    SUBS_PEND.sent.clear();
+    subsSentToast(tr('وصل طلب الاحتياط لزملائك ✓'), urgent);
+  }
+  if (C.subsLogoutWanted) { const w = C.subsLogoutWanted; C.subsLogoutWanted = null; cloudLogout(true, w.ended); return; }
+  softRender();
+}
+/** الكمبيوتر المشترك: «خروج الآن» يظهر فقط بعد ما يوصل الطلب */
+function subsSentToast(msg, urgent) {
+  if (urgent && DESK_WEB && C.session) toast(msg, { ms: 15000, action: { label: tr('خروج الآن'), fn: () => cloudLogout(true, false) } });
+  else toast(msg, { ms: 6000 });
+}
+/** الخروج يمسح الجلسة المؤقتة: طلب احتياط لم يصل بعد يضيع — نرفض الخروج حتى يصل (retry: نخرج تلقائيًا بعد ما يوصل) */
+async function subsBlockLogout(retry = null) {
+  if (!C.share || !C.share.dirty.has(SUBS)) return false;
+  if (await subsUpload(8000)) return false;
+  if (retry) { C.subsLogoutWanted = retry; subsWatch(); }
+  if (Date.now() - (C.subsHoldMsg || 0) > 20000) {
+    C.subsHoldMsg = Date.now();
+    toast(tr('طلب الاحتياط ما وصل بعد — ما تقدر تطلع قبل ما يوصل وإلا يضيع. تأكد من الإنترنت.'), { err: true, ms: 12000 });
+  }
+  return true;
+}
+/** نتيجة القبول بعد ما يوصل الخادم */
+function subsAcceptResult(id) {
+  const now = subsList().find((x) => x.id === id);
+  if (now && now.takenBy && now.takenBy.u !== meU()) toast(T`سبقك ${now.takenBy.name} وأخذها`, { ms: 8000 });
+  else if (!now || now.cancelled) toast(tr('صاحب الطلب ألغاه — ما تحتاج تغطيها.'), { ms: 8000 });
+  else if (!now.takenBy) toast(tr('ما تأكد قبولك — الطلب رجع مفتوح، جرّب مرة ثانية.'), { ms: 8000, err: true });
+  else toast(T`صارت لك ✓ — ${dayWord(now.date)}: ${lessonsText(now.lessons)}`, { ms: 8000 });
+}
+async function acceptSub(id) {
+  if (!C.share) { toast(tr('أدخل رمز المدرسة أولًا (الإعدادات ← رمز المدرسة).'), { err: true, ms: 6000 }); return; }
+  if (SUBS_BUSY.has(id)) return;
+  const r = subsList().find((x) => x.id === id);
+  if (!r || r.cancelled) { toast(tr('صاحب الطلب ألغاه — ما تحتاج تغطيها.'), { ms: 7000 }); softRender(); return; }
+  if (r.takenBy) { toast(r.takenBy.u === meU() ? tr('هذي الحصة صارت لك ✓') : T`سبقك ${r.takenBy.name} وأخذها`, { ms: 7000 }); softRender(); return; }
+  SUBS_BUSY.add(id);
+  subsWrite((doc) => { const x = doc[id]; if (x && typeof x === 'object') doc[id] = { ...x, takenBy: { u: meU(), name: meName(), at: Date.now(), ...(Number.isInteger(x.round) && x.round > 0 ? { round: x.round } : {}) } }; });
+  softRender();
+  // أول من يصل الخادم يأخذها: ننتظر حتى يُرفع قبولنا (أو يرجع تعارض فيه قبول زميل سبقنا) ثم نتحقق
+  const ok = await subsUpload(15000);
+  SUBS_BUSY.delete(id);
+  if (!ok) {
+    // بلا إنترنت: النتيجة (صارت لك / سبقك…) تُبلَّغ أول ما يوصل القبول للخادم
+    SUBS_PEND.accept.add(id); subsWatch();
+    toast(tr('سُجّل قبولك — يتأكد أول ما يرجع الإنترنت.'), { ms: 8000, warn: true });
+  } else subsAcceptResult(id);
+  softRender();
+}
+/** المغطّي يعتذر بعد القبول: يرجع الطلب مفتوحًا (أو للزميل المحدد كـ«اعتذر») ويُبلَّغ صاحبه */
+async function withdrawSub(id) {
+  const r = subsList().find((x) => x.id === id);
+  if (!r || r.cancelled || !r.takenBy || r.takenBy.u !== meU()) { softRender(); return; }
+  if (!(await confirmDialog({ title: tr('تعتذر عن هذي الحصة؟'), text: T`يرجع الطلب ويوصل ${r.from.name} إنك اعتذرت.`, ok: tr('أعتذر عنها'), cancel: tr('رجوع'), danger: true }))) return;
+  subsWrite((doc) => {
+    const x = doc[id];
+    if (!x || typeof x !== 'object' || !x.takenBy || x.takenBy.u !== meU()) return;
+    const round = (Number.isInteger(x.round) && x.round > 0 ? x.round : 0) + 1; // «أخذها» القديم لا يرجع بالدمج
+    doc[id] = { ...x, round, takenBy: null, declined: [...new Set([...(Array.isArray(x.declined) ? x.declined : []), meU()])] };
+  });
+  SUBS_PEND.accept.delete(id);
+  toast(tr('تم — يوصل اعتذارك لزميلك.'));
+  softRender();
+}
+function declineSub(id) {
+  subsWrite((doc) => { const x = doc[id]; if (x && typeof x === 'object') doc[id] = { ...x, declined: [...new Set([...(Array.isArray(x.declined) ? x.declined : []), meU()])] }; });
+  toast(tr('تم — يوصل اعتذارك لزميلك.'));
+  softRender();
+}
+async function cancelSub(id) {
+  let r = subsList().find((x) => x.id === id);
+  for (;;) {
+    if (!r || r.cancelled) { softRender(); return; }
+    const who = r.takenBy ? r.takenBy.u : '';
+    const text = r.takenBy ? T`${r.takenBy.name} قبل يغطيها — يوصله إن الحصة ما عادت عليه.` : tr('يختفي الطلب عند زملائك.');
+    if (!(await confirmDialog({ title: tr('إلغاء طلب الاحتياط؟'), text, ok: tr('إلغاء الطلب'), cancel: tr('رجوع'), danger: true }))) return;
+    // تغيّر أثناء السؤال (قبلها زميل الحين): نسأل من جديد بالمعلومة الجديدة
+    const now = subsList().find((x) => x.id === id);
+    if (!now || now.cancelled || (now.takenBy ? now.takenBy.u : '') === who) break;
+    r = now;
+  }
+  subsWrite((doc) => { if (doc[id] && typeof doc[id] === 'object') doc[id] = { ...doc[id], cancelled: true }; });
+  toast(tr('أُلغي الطلب'));
+  softRender();
+}
+/** زميل اعتذر: الطلب يصير مفتوحًا لكل القسم */
+function reopenSub(id) {
+  subsWrite((doc) => { if (doc[id] && typeof doc[id] === 'object') doc[id] = { ...doc[id], to: null }; });
+  toast(tr('صار الطلب مفتوحًا لكل معلمي القسم ✓'));
+  softRender();
+}
+/** «بغيب بكرة؟» (kind='absent') و«استئذان طارئ» (kind='urgent' — اليوم، الحصص الباقية فقط) */
+function openSubSheet(kind) {
+  if (!C.share) { toast(tr('أدخل رمز المدرسة أولًا (الإعدادات ← رمز المدرسة).'), { err: true, ms: 6000 }); return; }
+  const urgent = kind === 'urgent';
+  const now = new Date();
+  const days = [];
+  if (urgent) days.push(dayKeyOf(now));
+  else {
+    if (isSchoolDay(now)) days.push(dayKeyOf(now));
+    let d = now;
+    while (days.length < (isSchoolDay(now) ? 3 : 2)) { d = nextSchoolDay(d); days.push(dayKeyOf(d)); }
+  }
+  // لا شيء يُطلب له احتياط: رسالة بدل نافذة فاضية
+  const withLessons = days.filter((k) => requestableLessons(k).length);
+  if (!withLessons.length) { toast(urgent ? tr('ما عندك حصص باقية اليوم تحتاج احتياط.') : tr('ما عندك حصص تحتاج احتياط في الأيام الجاية.'), { ms: 6000 }); softRender(); return; }
+  const first = urgent ? days[0] : dayKeyOf(nextSchoolDay(now));
+  const st = { day: withLessons.includes(first) ? first : withLessons[0], picked: null, to: null, reason: '' };
+  let avail = [];
+  const paint = () => {
+    avail = requestableLessons(st.day);
+    // عليها احتياط لزميل في هذا اليوم: تنبيه (تعتذر عنه من «حصصي» قبل ما تغيب)
+    const cov = myCovers().filter((q) => q.date === st.day);
+    const covHTML = cov.length ? `<div class="alert warn sb-covers" data-testid="sb-covers">${icon('warn')}<div class="grow"><strong>${esc(tr('عليك احتياط لزملائك في هذا اليوم — إذا بتغيب اعتذر عنه من «حصصي»:'))}</strong>${cov.map((q) => `<p>${esc(T`حصة ${q.from.name}: ${lessonsText(q.lessons)}`)}</p>`).join('')}</div></div>` : '';
+    if (!st.picked) st.picked = new Set(avail.map(lessonId));
+    const n = avail.filter((x) => st.picked.has(lessonId(x))).length;
+    const rows = avail.map((x, i) => `<label class="list-item sb-row"><input type="checkbox" class="check" data-sb-l="${i}" ${st.picked.has(lessonId(x)) ? 'checked' : ''}><span class="grow"><strong>${esc(x.label)}</strong><small class="num">${esc(lessonPer(x))} · ${ar(x.t)}–${ar(x.end)}</small></span></label>`).join('');
+    return `<h2>${icon(urgent ? 'bolt' : 'calendar')} ${esc(urgent ? tr('استئذان طارئ') : tr('بغيب — طلب احتياط'))}</h2>
+      <p class="hint">${esc(urgent ? tr('حصصك الباقية اليوم — الحصص اللي خلصت ما تظهر. يوصل الطلب لزملائك في القسم الحين.') : tr('اختر اليوم والحصص، ويوصل الطلب لزملائك في القسم.'))}</p>
+      ${urgent ? '' : `<div class="field"><span class="label">${esc(tr('اليوم'))}</span><div class="seg sd-seg" role="group">${days.map((k) => `<button type="button" data-sb-day="${k}" aria-pressed="${k === st.day}">${esc(dayLabel(k))}</button>`).join('')}</div></div>`}
+      ${covHTML}
+      <div class="field"><span class="label">${esc(tr('الحصص اللي تحتاج احتياط'))}</span>${rows ? `<div class="list sb-list">${rows}</div>` : `<p class="hint" data-testid="sb-none">${esc(tr('ما عندك حصص تحتاج احتياط في هذا اليوم.'))}</p>`}</div>
+      <div class="field"><span class="label">${esc(tr('مين يغطيها؟'))}</span><div class="seg sd-seg" role="group">
+        <button type="button" data-sb-mode="any" aria-pressed="${!st.to}">${esc(urgent ? tr('أي معلم فاضي الحين') : tr('أي معلم فاضي يقبلها'))}</button>
+        <button type="button" data-sb-mode="pick" aria-pressed="${!!st.to}">${esc(st.to ? T`زميل: ${st.to.name}` : tr('اختار زميل'))}</button></div>
+        <small class="hint">${esc(st.to ? tr('يوصل الطلب لهذا الزميل فقط.') : tr('يشوفه كل معلمي القسم، وأول واحد يقبله ياخذه.'))}</small></div>
+      <div class="field"><label for="sb-reason">${esc(tr('السبب (اختياري)'))}</label><input id="sb-reason" class="input" maxlength="80" data-sb-reason value="${esc(st.reason)}" autocomplete="off"></div>
+      <div class="actions"><button type="button" class="btn" data-sb-act="cancel">${esc(tr('إلغاء'))}</button><button type="button" class="btn ${urgent ? 'danger' : 'primary'}" data-sb-act="send" ${n ? '' : 'disabled'}>${icon('send')} ${esc(n ? T`إرسال (${countText(n)})` : tr('إرسال'))}</button></div>`;
+  };
+  const s = openSheet('<div data-sb-body></div>', { label: urgent ? tr('استئذان طارئ') : tr('بغيب — طلب احتياط') });
+  const body = s.sheet.querySelector('[data-sb-body]');
+  const draw = () => { body.innerHTML = paint(); };
+  draw();
+  s.sheet.addEventListener('input', (e) => { if (e.target.matches('[data-sb-reason]')) st.reason = e.target.value.slice(0, 80); });
+  s.sheet.addEventListener('change', (e) => {
+    const i = e.target.dataset && e.target.dataset.sbL;
+    if (i === undefined || !avail[+i]) return;
+    if (e.target.checked) st.picked.add(lessonId(avail[+i])); else st.picked.delete(lessonId(avail[+i]));
+    draw();
+  });
+  s.sheet.addEventListener('click', async (e) => {
+    const dayB = e.target.closest('[data-sb-day]');
+    if (dayB) { st.day = dayB.dataset.sbDay; st.picked = null; draw(); return; }
+    const m = e.target.closest('[data-sb-mode]');
+    if (m) {
+      if (m.dataset.sbMode === 'any') { st.to = null; draw(); return; }
+      const x = await pickStaff(tr('مين يغطي حصصك؟'));
+      if (x) st.to = x;
+      draw();
+      return;
+    }
+    const b = e.target.closest('[data-sb-act]');
+    if (!b || b.disabled) return;
+    if (b.dataset.sbAct === 'cancel') { s.close(); return; }
+    const lessons = requestableLessons(st.day).filter((x) => st.picked.has(lessonId(x))).map(({ p, span, t, end, label, sec }) => ({ p, span, t, end, label, sec }));
+    if (!lessons.length) { draw(); return; }
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const to = st.to;
+    subsWrite((doc) => { doc[id] = { id, kind: urgent ? 'urgent' : 'absent', from: { u: meU(), name: meName() }, date: st.day, lessons, to: to ? { u: to.u, name: to.name } : null, reason: st.reason.trim().slice(0, 80), at: Date.now(), takenBy: null, declined: [], cancelled: false }; });
+    s.close();
+    softRender();
+    // «أُرسل» فقط بعد ما يوصل الخادم فعلًا؛ بلا إنترنت: محفوظ ويوصل لاحقًا (ونبلّغ لما يوصل)
+    if (!(await subsUpload(10000))) {
+      SUBS_PEND.sent.add(id); subsWatch();
+      toast(tr('محفوظ — بيوصل أول ما يرجع الإنترنت'), { warn: true, ms: 12000 });
+      softRender();
+      return;
+    }
+    const msg = urgent ? (to ? T`أُرسل الاستئذان إلى ${to.name} ✓` : tr('أُرسل الاستئذان لمعلمي القسم ✓')) : (to ? T`أُرسل طلب الاحتياط إلى ${to.name} ✓` : tr('أُرسل طلب الاحتياط لمعلمي القسم ✓'));
+    // الكمبيوتر المشترك: «خروج الآن» (بلا إجبار) بعد ما يوصل الطلب
+    subsSentToast(msg, urgent);
+    softRender();
+  });
+}
+/** بطاقة «حصصي» في الرئيسية: اليوم | بكرة، مع الاحتياط (لي وعليّ) والطلبات المفتوحة.
+ *  آخر نسخة مرسومة تُحفظ: مؤقّت يعيد رسم الرئيسية لما تبدأ/تخلص حصة (فلا يبقى «استئذان طارئ» قديم) */
+function myDayCard() { C.myDayLast = myDayCardHTML(); return C.myDayLast; }
+setInterval(() => {
+  if (document.visibilityState !== 'visible' || REMOTE || route().name !== 'home') return;
+  if (document.querySelector('#overlay-root .sheet')) return; // نافذة مفتوحة: لا نقطعها
+  if (myDayCardHTML() !== C.myDayLast) softRender();
+}, 30 * 1000);
+function myDayCardHTML() {
+  if (REMOTE || C.loading) return '';
+  const me = meU();
+  const now = new Date();
+  const tK = dayKeyOf(now);
+  const todaySchool = isSchoolDay(now);
+  const nK = dayKeyOf(nextSchoolDay(now));
+  const hasTt = allEntries().length > 0;
+  const open = openSubsForMe();
+  const mine = mySubs();
+  const covers = me ? myCovers() : [];
+  if (!hasTt && !open.length && !mine.length && !covers.length) return ''; // بلا جدول ولا طلبات: الرئيسية تبقى نظيفة
+  const hm = nowHM();
+  const leftToday = todaySchool ? myLessons(tK).filter((x) => !x.meet && x.end > hm) : [];
+  const coverToday = covers.some((r) => r.date === tK);
+  let view = S.ui.dayView;
+  if (view !== 'today' && view !== 'next') view = leftToday.length || coverToday ? 'today' : 'next';
+  const key = view === 'today' ? tK : nK;
+  // صفوف اليوم المختار: حصصي (ومن يغطيها لو طلبت احتياط) + حصص زملاء آخذها احتياطًا
+  const mineOn = mine.filter((r) => r.date === key);
+  const rows = (view === 'today' && !todaySchool ? [] : myLessons(key)).map((x) => {
+    const r = mineOn.find((q) => q.lessons.some((y) => lessonId(y) === lessonId(x)));
+    const done = key === tK && x.end <= hm;
+    let tag = ''; let c = done ? 'done' : '';
+    if (x.meet) c += ' meet';
+    else if (r && r.takenBy) { c += ' covered'; tag = T`يغطيها ${r.takenBy.name}`; } else if (r) { c += ' pending'; tag = tr('بانتظار معلم احتياط'); }
+    return { t: x.t, html: `<div class="sd-row ${c}" data-t="${esc(x.t)}"><span class="sd-time num">${ar(x.t)}</span><span class="grow"><strong>${esc(x.label)}</strong><small>${esc(lessonPer(x))}${tag ? ` · <b>${esc(tag)}</b>` : ''}</small></span></div>` };
+  });
+  for (const r of covers.filter((q) => q.date === key)) {
+    for (const x of r.lessons) {
+      const done = key === tK && x.end <= hm;
+      rows.push({ t: x.t, html: `<div class="sd-row cover ${done ? 'done' : ''}" data-t="${esc(x.t)}" data-testid="sd-cover"><span class="sd-time num">${ar(x.t)}</span><span class="grow"><strong>${esc(x.label)}</strong><small>${esc(lessonPer(x))} · <b>${esc(T`احتياط: بتاخذ حصة ${r.from.name}`)}</b></small></span></div>` });
+    }
+  }
+  rows.sort((a, b) => a.t.localeCompare(b.t));
+  const empty = view === 'today' && !todaySchool ? tr('ما في دوام اليوم.') : tr('ما عندك حصص في هذا اليوم.');
+  const list = hasTt || covers.length ? `<div class="sd-list" data-day="${key}">${rows.length ? rows.map((x) => x.html).join('') : `<p class="hint sd-empty">${esc(empty)}</p>`}</div>` : '';
+  const seg = hasTt || covers.length ? `<div class="seg sd-seg" role="group" aria-label="${esc(tr('حصصي'))}"><button type="button" data-act="day-view" data-v="today" aria-pressed="${view === 'today'}">${esc(tr('اليوم'))}</button><button type="button" data-act="day-view" data-v="next" aria-pressed="${view === 'next'}">${esc(dayLabel(nK))}</button></div>` : '';
+  const openHTML = open.length ? `<div class="sd-sub-title">${esc(tr('طلبات احتياط من زملائك'))}</div>${open.map(subAlertHTML).join('')}` : '';
+  const mineHTML = mine.length ? `<div class="sd-sub-title">${esc(tr('طلباتي'))}</div><div class="sd-mine">${mine.map((r) => {
+    const s = subStatus(r);
+    // الإلغاء متاح دائمًا (حتى بعد القبول — يُبلَّغ من أخذها)
+    const btns = `${!r.takenBy && r.to && r.declined.includes(r.to.u) ? `<button type="button" class="btn sub-btn" data-act="sub-reopen" data-id="${esc(r.id)}">${esc(tr('افتحها للكل'))}</button>` : ''}<button type="button" class="btn danger-ghost sub-btn" data-act="sub-cancel" data-id="${esc(r.id)}">${esc(tr('إلغاء الطلب'))}</button>`;
+    const unsent = SUBS_PEND.sent.has(r.id) ? ` <span class="sd-st no" data-testid="sub-unsent">${esc(tr('ما وصل بعد — بلا إنترنت'))}</span>` : '';
+    return `<div class="sd-req ${r.kind}" data-testid="my-sub" data-sub="${esc(r.id)}"><div class="grow"><strong>${esc(r.kind === 'urgent' ? tr('استئذان طارئ') : dayWord(r.date))} — ${esc(lessonsText(r.lessons))}</strong><span class="sd-st ${s.cls}" data-st="${s.cls}">${esc(s.text)}</span>${unsent}</div><div class="row wrap-row sub-btns">${btns}</div></div>`;
+  }).join('')}</div>` : '';
+  // احتياط عليّ: أقدر أعتذر عنه بعد القبول (يرجع الطلب ويُبلَّغ صاحبه)
+  const coversHTML = covers.length ? `<div class="sd-sub-title">${esc(tr('احتياط عليّ'))}</div><div class="sd-mine">${covers.map((r) => `<div class="sd-req cover" data-testid="my-cover" data-sub="${esc(r.id)}"><div class="grow"><strong>${esc(dayWord(r.date))} — ${esc(lessonsText(r.lessons))}</strong><span class="sd-st wait">${esc(T`حصة ${r.from.name}`)}</span></div><div class="row wrap-row sub-btns"><button type="button" class="btn danger-ghost sub-btn" data-act="sub-withdraw" data-id="${esc(r.id)}">${esc(tr('أعتذر عنها'))}</button></div></div>`).join('')}</div>` : '';
+  const canAsk = !!C.share && hasTt;
+  const leftFree = canAsk && todaySchool ? requestableLessons(tK) : [];
+  // الخميس/الجمعة: «بغيب الأحد؟» (يوم الدوام الجاي) بدل «بكرة»
+  const absentLabel = nK === dayKeyOf(addDays(now, 1)) ? tr('بغيب بكرة؟') : T`بغيب ${tr(DAYS[dateOfKey(nK).getDay()])}؟`;
+  const acts = canAsk ? `<div class="sd-actions"><button type="button" class="btn sd-btn" data-act="sub-absent">${icon('calendar')} ${esc(absentLabel)}</button>${leftFree.length ? `<button type="button" class="btn sd-btn sd-urgent" data-act="sub-urgent">${icon('bolt')} ${esc(tr('استئذان طارئ'))}</button>` : ''}</div>` : '';
+  return `<section class="card my-day" data-testid="my-day" aria-label="${esc(tr('حصصي'))}">
+    <div class="sd-head"><strong class="sd-title">${icon('calendar')} ${esc(tr('حصصي'))}</strong>${seg}</div>
+    ${list}${openHTML}${mineHTML}${coversHTML}${acts}</section>`;
+}
+/** رئيس القسم: طلبات اليوم والدوام الجاي وحالتها — الطارئ بلا معلم بالأحمر */
+function deptSubsBody() {
+  const now = new Date();
+  const tK = dayKeyOf(now); const nK = dayKeyOf(nextSchoolDay(now));
+  const all = subsList();
+  // بلا معلم والوقت ما خلص: الطارئ بالأحمر، وغياب اليوم بالبرتقالي
+  const isHot = (r) => r.kind === 'urgent' && !r.takenBy && !r.cancelled && !subOver(r);
+  const isWarm = (r) => r.kind !== 'urgent' && r.date === tK && !r.takenBy && !r.cancelled && !subOver(r);
+  const block = (key, title) => {
+    const list = all.filter((r) => r.date === key).sort((a, b) => Number(isHot(b)) - Number(isHot(a)) || Number(isWarm(b)) - Number(isWarm(a)) || a.lessons[0].t.localeCompare(b.lessons[0].t));
+    const rows = list.map((r) => {
+      const st = subStatus(r);
+      const hot = isHot(r); const warm = isWarm(r);
+      const at = new Date(r.at || Date.now());
+      const head = r.kind === 'urgent'
+        ? (hot ? T`استأذن ${ar(`${pad2(at.getHours())}:${pad2(at.getMinutes())}`)} — ${countText(subSpan(r))} بلا معلم` : T`استأذن ${ar(`${pad2(at.getHours())}:${pad2(at.getMinutes())}`)}`)
+        : warm ? T`غياب — ${countText(subSpan(r))} بلا معلم` : tr('غياب');
+      return `<div class="list-item dept-subreq ${hot ? 'hot' : ''} ${warm ? 'warm' : ''} ${r.cancelled ? 'off' : ''}" data-testid="dept-sub" data-sub="${esc(r.id)}" data-kind="${r.kind}"><span class="grow"><strong>${esc(r.from.name)} — <span class="dsr-what">${esc(head)}</span></strong><small>${esc(lessonsText(r.lessons))}${r.to ? ` · ${esc(T`طلبها من ${r.to.name}`)}` : ''}${r.reason ? ` · ${esc(r.reason)}` : ''}</small></span><span class="sd-st ${st.cls}" data-st="${st.cls}">${esc(st.text)}</span></div>`;
+    }).join('');
+    return `<div class="section-title">${esc(title)}</div><div class="list">${rows || `<p class="hint" style="padding:8px 4px">${esc(tr('لا توجد طلبات احتياط.'))}</p>`}</div>`;
+  };
+  // اليوم والدوام الجاي دائمًا، ثم كل يوم قادم فيه طلبات (مجمّعة باليوم)
+  const later = [...new Set(all.map((r) => r.date).filter((k) => k > nK))].sort();
+  return block(tK, isSchoolDay(now) ? tr('اليوم') : tr('اليوم — لا دوام')) + block(nK, dayLabel(nK)) + later.map((k) => block(k, dayLabel(k))).join('')
+    + `<p class="hint">${icon('info')} ${esc(tr('المعلم يطلب احتياط من «حصصي» في صفحة الصفوف، وأول زميل يقبله ياخذه. الطلبات مشفّرة برمز المدرسة.'))}</p>`;
+}
 function notifTime(t) {
   const d = new Date(t);
   const L = lang() === 'en' ? 'en-GB' : 'ar-KW-u-nu-latn';
@@ -1349,7 +1925,7 @@ function Home() {
   const st = S.settings;
   const tName = String(st.teacher || '').replace(/^\s*(أ\.|أ\s|الأستاذ|استاذ|أستاذ)\s*/, '').trim(); // بلا «أ.» مكرر لو كتبها المعلم
   const helloTitle = tName ? T`أهلًا أ. ${tName}` : tr('أهلًا بك');
-  const helloSub = `${st.subject ? esc(st.subject) + ' · ' : ''}${S.classes.length === 1 ? tr('صف واحد') : S.classes.length === 2 ? tr('صفّان') : S.classes.length ? T`${ar(S.classes.length)} صفوف` : tr('لنبدأ')}`;
+  const helloSub = `${st.subject ? esc(subjectLabel(st.subject)) + ' · ' : ''}${S.classes.length === 1 ? tr('صف واحد') : S.classes.length === 2 ? tr('صفّان') : S.classes.length ? T`${ar(S.classes.length)} صفوف` : tr('لنبدأ')}`;
   const loginBtn = CLOUD_ON && !C.session && !WIDE.matches ? T`<button type="button" class="btn sm soft" data-act="cloud-login">${icon('user')} دخول</button>` : '';
   const addBtn = loginBtn; // «أضف صف» صارت بطاقة بين الصفوف، وحالة الحساب في الرأس (save)
   if (C.loading) {
@@ -1374,6 +1950,7 @@ function Home() {
   return T`${appbar({ title: helloTitle, sub: helloSub, backBtn: false, save: true, actions: addBtn + bellBtn() })}
   <div class="wrap stack home-wrap">
     ${movedHTML()}
+    ${myDayCard()}
     ${body}
     <p class="hint version-line num" data-testid="app-version">${platform.isNative || REMOTE ? T`الإصدار ${ar(CONFIG.version)}` : T`<button type="button" class="ver-check" data-act="update-check">${icon('refresh')} الإصدار ${ar(CONFIG.version)} · ابحث عن تحديث</button>`}</p>
   </div>`;
@@ -1388,7 +1965,7 @@ function scheduleList() { return sanitizeSchedule(S.settings.schedule).filter((s
 
 function Schedule() {
   const list = allEntries();
-  const tt = S.meta.timetable;
+  const tt = ttApplies() ? S.meta.timetable : null;
   const mins = remindMinutes();
   const on = S.settings.remindersOn !== false;
   const st = S.ui.remState;
@@ -1578,7 +2155,7 @@ function Reports() {
 }
 
 // ===================== القسم (رئيس القسم): كل الشعب وكل المعلمين =====================
-const DEPT_TABS = [['now', 'الآن'], ['teachers', 'المعلمون'], ['sections', 'الشعب'], ['log', 'السجل'], ['reports', 'التقارير']];
+const DEPT_TABS = [['now', 'الآن'], ['subs', 'الاحتياط'], ['teachers', 'المعلمون'], ['sections', 'الشعب'], ['log', 'السجل'], ['reports', 'التقارير']];
 const KIND_TEXT = { absent: 'يرصد الغياب', grades: 'يرصد الدرجات', star: 'يضع نجوم التميّز', notes: 'يكتب ملاحظات' };
 const SCREEN_TEXT = { home: 'في صفحة الصفوف', reports: 'في التقارير', settings: 'في الإعدادات', tools: 'في الإدارة', live: 'في العرض', dept: 'في صفحة القسم', schedule: 'في جدول الحصص', school: 'يضيف صفوفًا' };
 const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
@@ -1701,7 +2278,8 @@ function Dept() {
   const online = (C.presence || []).filter((x) => !(C.session && x.u === C.session.u));
   const onlineU = new Set(online.map((x) => x.u));
   const away = awayToday();
-  const tabs = T`<div class="seg dept-tabs" role="tablist">${DEPT_TABS.map(([k, t]) => T`<button type="button" role="tab" data-act="dept-tab" data-v="${k}" aria-pressed="${tab === k}">${tr(t)}${k === 'now' && online.length ? T` <b class="num dept-dotn">${ar(online.length)}</b>` : ''}</button>`).join('')}</div>`;
+  const urgentOpen = subsList().filter((r) => r.kind === 'urgent' && !r.cancelled && !r.takenBy && !subOver(r)).length;
+  const tabs = T`<div class="seg dept-tabs" role="tablist">${DEPT_TABS.map(([k, t]) => T`<button type="button" role="tab" data-act="dept-tab" data-v="${k}" aria-pressed="${tab === k}">${tr(t)}${k === 'now' && online.length ? T` <b class="num dept-dotn">${ar(online.length)}</b>` : ''}${k === 'subs' && urgentOpen ? ` <b class="num dept-dotn urgent" data-testid="subs-urgent-n">${ar(urgentOpen)}</b>` : ''}</button>`).join('')}</div>`;
   const sum = T`<div class="dept-sum">
       <div><b class="num">${ar(online.length)}</b><span>متصل الآن</span></div>
       <div><b class="num">${ar(withData.length)}</b><span>شعبة فيها بيانات</span></div>
@@ -1733,6 +2311,8 @@ function Dept() {
       avail = T`<div class="section-title">توفر المعلمين اليوم</div><div class="card dept-avail">${rows}</div><p class="hint">اضغط «غير متوفر» عند المعلم الغائب، وتظهر حصصه اليوم ومن هو فاضي يقدر ياخذ مكانه.</p>`;
     }
     body = T`<div class="section-title">المتصلون الآن</div><div class="list">${onl}</div>${avail}`;
+  } else if (tab === 'subs') {
+    body = deptSubsBody();
   } else if (tab === 'teachers') {
     const byT = new Map();
     for (const x of withData) { const t = x.who || tr('بدون معلم'); if (!byT.has(t)) byT.set(t, { list: [], u: x.ou }); byT.get(t).list.push(x); }
@@ -1826,7 +2406,7 @@ async function deptSectionReport() {
     sh.close();
     const k = b.dataset.rk;
     if (k === 'attendance') printReport('attendance', c);
-    else if (k === 'student') { const i = await pickStudent(c, tr('تقرير أي طالب؟')); if (i != null) printReport('student', c, i); }
+    else if (k === 'student') { if (!c.names.length) { toast(tr('لا يوجد طلاب في هذا الصف')); return; } const i = await pickStudent(c, tr('تقرير أي طالب؟')); if (i != null) printReport('student', c, i); }
     else printReport('grades', c, null, k);
   });
 }
@@ -2014,6 +2594,15 @@ function asideHTML(c, d, p) {
   void d; void p;
   return T`<p class="hint side-hint">${icon('info')} اضغط اسم أي طالب لعرض بطاقته هنا.</p>`;
 }
+// بطاقة الطالب في آخر لوحة الأدوات: نمرّر اللوحة لتظهر البطاقة فورًا (بدل أن تبقى تحت الحافة)
+function revealAside() {
+  const a = document.getElementById('aside');
+  const side = a && a.closest('.cls-side');
+  if (!side) return;
+  const top = a.getBoundingClientRect().top - side.getBoundingClientRect().top + side.scrollTop - 8;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  side.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' });
+}
 // ملخص الصف: ثلاث خانات صغيرة أعلى اللوحة (ظاهرة دائمًا بلا تمرير)
 function sideSumHTML(c, d) {
   const n = c.names.length;
@@ -2111,35 +2700,99 @@ function filterBar(c, d, w) {
 function filterEmpty(f) {
   return { missing: tr('🎉 كل الطلاب مكتملون في هذا الأسبوع'), low: tr('🎉 كل الطلاب أخذوا الدرجة الكاملة'), full: tr('لا يوجد طالب بالدرجة الكاملة بعد'), absent: tr('لا يوجد طلاب غائبون'), star: tr('لا يوجد طلاب مميّزون'), notes: tr('لا توجد ملاحظات') }[f] || tr('لا نتائج');
 }
-// بعد أي تعديل: تحديث الأعداد، وإخفاء من لم يعد ينطبق عليه الفلتر
-function syncFilter() {
-  const r = route();
-  if (r.name !== 'class' || typeof r.p.tab !== 'number') return;
-  const c = cls(r.p.id);
-  const bar = document.getElementById('fbar');
-  if (!c || !bar) return;
-  const d = dataOf(c.id);
-  bar.innerHTML = filterBar(c, d, r.p.tab);
-  if (STAT_F.includes(S.ui.filter)) main().querySelectorAll('#stu-list [data-stu]').forEach((el) => { if (!stuStat(d, r.p.tab, +el.dataset.stu, S.ui.filter)) el.remove(); });
+// البحث برقم الطالب يقبل الأرقام العربية والهندية (٣ = 3)
+const numIs = (i, q) => String(i + 1) === normalizeDigits(q).trim();
+// الطالب الذي يُرصد له الآن (المؤشر داخل صفه أو نافذة الدرجة مفتوحة له) — لا يُخفى حتى يخرج المعلم منه
+function editingRow() {
+  const a = document.activeElement;
+  const row = a && a.matches && a.matches('input[data-score]') && a.closest('#stu-list [data-stu]');
+  if (row) return +row.dataset.stu;
+  return S.ui.pickIdx != null ? S.ui.pickIdx : null;
 }
+// بعد أي تعديل: تحديث الأعداد، وإخفاء من لم يعد ينطبق عليه الفلتر (إلا الصف الذي يُكتب فيه الآن).
+// leaving=true (خرج المعلم من الصف): يُخفى أيضًا من اكتمل في فلتر «لم يُرصد».
+function syncFilter({ leaving = false } = {}) {
+  const r = route();
+  if (r.name !== 'class') return;
+  const c = cls(r.p.id);
+  if (!c) return;
+  const d = dataOf(c.id);
+  // الدرجات النهائية: «لم يُرصد فقط» يُخفي من اكتملت درجاته النهائية بعد الخروج من صفه
+  if (r.p.tab === 'fin') {
+    if (!leaving || !S.ui.missingOnly) return;
+    const keep = editingRow();
+    main().querySelectorAll('#stu-list [data-stu]').forEach((el) => {
+      const i = +el.dataset.stu;
+      if (i !== keep && finDone(d, i)) el.remove();
+    });
+    return;
+  }
+  if (typeof r.p.tab !== 'number') return;
+  const bar = document.getElementById('fbar');
+  if (bar) {
+    // نحدّث الأعداد في مكانها فقط: إعادة بناء الأزرار بين الضغط والترك (حين يخرج المؤشر من خانة) تُضيع الضغطة
+    const tmp = document.createElement('div');
+    tmp.innerHTML = filterBar(c, d, r.p.tab);
+    const now = [...bar.querySelectorAll('.fc-n')]; const next = [...tmp.querySelectorAll('.fc-n')];
+    if (now.length === next.length && bar.querySelectorAll('button').length === tmp.querySelectorAll('button').length) now.forEach((el, k) => { if (el.textContent !== next[k].textContent) el.textContent = next[k].textContent; });
+    else bar.innerHTML = tmp.innerHTML;
+  }
+  const f = S.ui.filter;
+  if (!STAT_F.includes(f) && !(leaving && f === 'missing')) return;
+  const keep = editingRow();
+  main().querySelectorAll('#stu-list [data-stu]').forEach((el) => {
+    const i = +el.dataset.stu;
+    if (i === keep) return;
+    if (f === 'missing' ? studentComplete(d, r.p.tab, i) : !stuStat(d, r.p.tab, i, f)) el.remove();
+  });
+}
+const finDone = (d, i) => getFin(d, i).every((v) => v != null);
+// ضغطة فأرة/لمس جارية: أي إخفاء لصفوف القائمة يُؤجَّل حتى تكتمل النقرة — لو اختفى صف بين الضغط والترك
+// تتحرك الصفوف تحت المؤشر وتضيع النقرة (زر «غياب»/«كامل»/⭐ في صف آخر)
+let pressing = false;
+let pressTimer = null;
+const afterPress = [];
+function whenIdle(fn) {
+  if (!pressing) { setTimeout(fn, 0); return; }
+  afterPress.push(fn);
+}
+function flushPress() {
+  pressing = false;
+  clearTimeout(pressTimer); pressTimer = null;
+  afterPress.splice(0).forEach((fn) => setTimeout(fn, 0));
+}
+document.addEventListener('pointerdown', () => { pressing = true; clearTimeout(pressTimer); pressTimer = null; }, true);
+// بعد الترك ننتظر حدث click (يأتي بعد pointerup مباشرة) ثم نعيد التقييم؛ ومهلة احتياطية إن لم تأتِ نقرة (سحب/ترك خارج العنصر)
+document.addEventListener('pointerup', () => { if (pressing) { clearTimeout(pressTimer); pressTimer = setTimeout(flushPress, 350); } }, true);
+document.addEventListener('pointercancel', () => { if (pressing) { clearTimeout(pressTimer); pressTimer = setTimeout(flushPress, 0); } }, true);
+document.addEventListener('click', () => { if (pressing) { clearTimeout(pressTimer); pressTimer = setTimeout(flushPress, 0); } }, true);
+// خرج المؤشر من صف طالب (Tab/Enter لصف آخر أو ضغط خارجه): الآن نعيد تقييم الفلتر
+document.addEventListener('focusout', (e) => {
+  const row = e.target && e.target.matches && e.target.matches('input[data-score]') && e.target.closest('#stu-list [data-stu]');
+  if (!row || (e.relatedTarget && e.relatedTarget.matches && e.relatedTarget.matches('input[data-score]') && row.contains(e.relatedTarget))) return;
+  if ((S.ui.filter || 'all') === 'all') return;
+  whenIdle(() => { if (editingRow() !== +row.dataset.stu) syncFilter({ leaving: true }); });
+});
 async function shareFilter(c, w) {
   const d = dataOf(c.id);
   const f = S.ui.filter;
   if (!STAT_F.includes(f)) return;
   const sc = S.ui.fscope === 'all' ? 'all' : 'week';
   const meta = getWeekMeta(d, w);
-  const title = { absent: tr('الغائبون'), star: tr('المميّزون'), notes: tr('الطلاب الذين عليهم ملاحظات') }[f];
+  const title = { low: tr('الطلاب الذين لم يأخذوا الدرجة الكاملة'), full: tr('الطلاب الذين أخذوا الدرجة الكاملة'), absent: tr('الغائبون'), star: tr('المميّزون'), notes: tr('الطلاب الذين عليهم ملاحظات') }[f] || fLabel(f);
   const when = sc === 'all' ? tr('كل الأسابيع') : T`الأسبوع ${ar(w)}` + (meta.date ? ` (${meta.date})` : '');
   const idx = c.names.map((_, i) => i).filter((i) => stuStat(d, w, i, f, sc) > 0);
   const lines = idx.map((i, k) => {
     const n = stuStat(d, w, i, f, sc);
     let s = `${ar(k + 1)}. ${c.names[i]}`;
-    if (sc === 'all' && f === 'absent') s += ' — ' + T`غاب ${ar(n)} أسبوع`;
-    if (sc === 'all' && f === 'star') s += ' — ' + T`${ar(n)} نجمة`;
+    if (sc === 'all' && f === 'absent') s += ' — ' + (n === 1 ? tr('غاب أسبوعًا واحدًا') : T`غاب ${ar(n)} أسبوع`);
+    if (sc === 'all' && f === 'star') s += ' — ' + starsN(n);
+    if (sc === 'all' && f === 'low') s += ' — ' + (n === 1 ? tr('ناقص في أسبوع واحد') : T`ناقص في ${ar(n)} أسبوع`);
+    if (sc === 'all' && f === 'full') s += ' — ' + (n === 1 ? tr('كامل في أسبوع واحد') : T`كامل في ${ar(n)} أسبوع`);
     if (f === 'notes') s += getNotes(d, i).filter((nt) => sc === 'all' || nt.w === w).map((nt) => `\n   - ${nt.issue ? '❗ ' : ''}${nt.text}`).join('');
     return s;
   });
-  const head = [`${title} — ${c.label}`, when, S.settings.subject ? T`المادة: ${S.settings.subject}` : ''].filter(Boolean).join('\n');
+  const head = [`${title} — ${c.label}`, when, S.settings.subject ? T`المادة: ${subjectLabel(S.settings.subject)}` : ''].filter(Boolean).join('\n');
   const text = `${head}\n\n${lines.length ? lines.join('\n') : filterEmpty(f)}\n\n${T`العدد: ${ar(idx.length)} من ${ar(c.names.length)}`}`;
   const res = await platform.shareText(text, title);
   if (res === 'copied') toast(tr('نُسخت القائمة — الصقها في واتساب'));
@@ -2152,7 +2805,7 @@ function weekTab(c, d, w) {
   const meta = getWeekMeta(d, w);
   const q = S.ui.search.trim();
   const qk = q ? nameKey(q) : '';
-  const idxs = c.names.map((_, i) => i).filter((i) => !qk || nameKey(c.names[i]).includes(qk) || String(i + 1) === q);
+  const idxs = c.names.map((_, i) => i).filter((i) => !qk || nameKey(c.names[i]).includes(qk) || numIs(i, q));
   const f = S.ui.filter || 'all';
   const visible = idxs.filter((i) => f === 'all' || stuStat(d, w, i, f) > 0);
   const useGrid = WIDE.matches;
@@ -2254,7 +2907,8 @@ function openPicker(c, w, i, k0) {
   const d = dataOf(c.id);
   let k = k0;
   const max = CONFIG.itemMax;
-  const s = openSheet('<div data-picker></div>', { label: tr('اختيار الدرجة') });
+  S.ui.pickIdx = i; // لا يُخفى صفه بالفلتر ما دامت النافذة مفتوحة
+  const s = openSheet('<div data-picker></div>', { label: tr('اختيار الدرجة'), onClose: () => { S.ui.pickIdx = null; syncFilter(); } });
   const ints = Array.from({ length: max + 1 }, (_, j) => max - j);          // ٥ ٤ ٣ ٢ ١ ٠
   const halves = Array.from({ length: max }, (_, j) => max - j - 0.5);      // ٤٫٥ … ٠٫٥
   const btn = (v, cur, cls) => `<button type="button" class="pv ${cls} ${cur === v ? 'on' : ''}" data-pv="${v}" aria-pressed="${cur === v}">${ar(v)}</button>`;
@@ -2355,7 +3009,7 @@ function finTab(c, d) {
   const n = c.names.length;
   const q = S.ui.search.trim();
   const qk = q ? nameKey(q) : '';
-  const idxs = c.names.map((_, i) => i).filter((i) => !qk || nameKey(c.names[i]).includes(qk) || String(i + 1) === q)
+  const idxs = c.names.map((_, i) => i).filter((i) => !qk || nameKey(c.names[i]).includes(qk) || numIs(i, q))
     .filter((i) => !S.ui.missingOnly || getFin(d, i).some((v) => v == null));
   const rem = finalsRemaining(d, n);
   const intro = T`<div class="alert info">${icon('info')}<div class="grow"><strong>الدرجات النهائية</strong><p style="margin:0">أدخل ${FINS.map((f) => T`${f.label} (من ${ar(f.max)})`).join(tr('، '))}. يُحسب المجموع من ${ar(100)} عند اكتمال كل الأسابيع والدرجات.</p></div></div>`;
@@ -2482,6 +3136,16 @@ function refreshStudent(c, w, i, { rerenderInputs = false } = {}) {
       }
     }
   }
+  // زر الحضور: درجة غير صفرية تلغي الغياب تلقائيًا — نحدّث الزر ليطابق
+  const ab = el && w !== 'fin' && el.querySelector('[data-act="absent"]');
+  if (ab) {
+    const on = isAbsent(d, w, i);
+    if (ab.getAttribute('aria-pressed') !== String(on)) {
+      ab.classList.toggle('on', on);
+      ab.setAttribute('aria-pressed', String(on));
+      ab.innerHTML = el.tagName === 'TR' ? (on ? tr('غائب ✓') : tr('غياب')) : (on ? T`${icon('undo')} تسجيل حضور` : T`${icon('x')} غياب`);
+    }
+  }
   const st = document.getElementById('week-status');
   if (st) st.innerHTML = w === 'fin'
     ? (finalsRemaining(d, n) ? T`<span class="status-pill">${icon('warn')} باقي ${ar(finalsRemaining(d, n))} من ${ar(n)} طالب</span>` : T`<span class="status-pill ok">${icon('checkCircle')} اكتملت الدرجات النهائية</span>`)
@@ -2524,10 +3188,20 @@ function advanceFrom(c, w, i) {
   if (el) setTimeout(() => scrollToStu(el), 220);
 }
 
-function hideIfMissingOnly(i) {
+function hideIfMissingOnly(i, isDone = (el) => el.classList.contains('complete')) {
   if (!S.ui.missingOnly) return;
   const el = main().querySelector(`#stu-list [data-stu="${i}"]`);
-  if (el) setTimeout(() => { if (el.classList.contains('complete')) el.remove(); }, 700);
+  // ما دام المعلم يكتب في هذا الصف لا نخفيه (يُخفى عند الخروج منه — focusout)، ولا أثناء ضغطة فأرة جارية
+  if (el) setTimeout(() => whenIdle(() => { if (el.isConnected && isDone(el) && editingRow() !== i) el.remove(); }), 700);
+}
+// إعادة رسم صف طالب واحد بعد تراجع/غياب — وإن كان مخفيًا بالفلتر نعيد رسم القائمة ليظهر
+function repaintRow(c, w, i) {
+  const d = dataOf(c.id);
+  const row = main().querySelector(`#stu-list [data-stu="${i}"]`) || main().querySelector(`[data-stu="${i}"]`);
+  if (!row) { if ((S.ui.filter || 'all') !== 'all' || S.ui.missingOnly) rerenderList(); refreshStudent(c, w, i); return; }
+  if (row.classList.contains('srow')) row.outerHTML = stuRow(c, d, w, i);
+  else refreshStudent(c, w, i, { rerenderInputs: true });
+  refreshStudent(c, w, i);
 }
 
 // تغيير درجة بند واحد
@@ -2567,7 +3241,7 @@ function studentCardBody(c, i, { compact: small = false, week = null } = {}) {
   }
   return T`<div class="stack">
     <div><p class="big-name" ${small ? 'style="font-size:21px"' : ''}>${esc(c.names[i])}</p>
-      <div class="meta">${esc(c.label)} — رقم ${ar(i + 1)}${S.settings.subject ? tr('، ') + esc(S.settings.subject) : ''}</div></div>
+      <div class="meta">${esc(c.label)} — رقم ${ar(i + 1)}${S.settings.subject ? tr('، ') + esc(subjectLabel(S.settings.subject)) : ''}</div></div>
     <div class="banner ${total != null ? 'ok' : ''}"><span>المجموع النهائي</span>${total != null ? `<b class="num">${fmt(total)} <small>/ ${ar(100)}</small></b>` : tr('<strong>لم يكتمل بعد</strong>')}</div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th class="start">الأسبوع</th>${compact ? '' : tr('<th>التاريخ</th>')}${CRIT.map((cr) => `<th>${esc(cr.short)}</th>`).join('')}<th>المجموع</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
     <div class="card flat"><h3 style="margin-bottom:8px">الدرجات النهائية</h3><div class="kv">
@@ -2637,7 +3311,7 @@ function Editor(p) {
       : T`<button type="button" class="link-btn" data-act="show-paste">${icon('paste')} لصق قائمة أسماء</button>`}
       <p class="hint">يقبل الاستيراد: Excel (xlsx)، PDF (حتى الممسوح ضوئيًا)، صورة للكشف، CSV، نص. الحد الأقصى ${ar(MAX_STUDENTS)} طالبًا.</p>
       ${p.id ? '' : T`<button type="button" class="link-btn" data-act="import-classes">${icon('sheet')} عندك ملف فيه أكثر من صف؟ أنشئها كلها مرة وحدة</button>`}
-      ${p.id ? T`<button type="button" class="btn soft" data-act="go" data-to="transferIn" data-id="${p.id}">${icon('inbox')} استقبال طلاب منقولين من معلم آخر</button>` : ''}
+      ${p.id ? T`<button type="button" class="btn soft wrap-txt" data-act="go" data-to="transferIn" data-id="${p.id}">${icon('inbox')} استقبال طلاب منقولين من معلم آخر</button>` : ''}
     </div>
     <div class="row" style="justify-content:space-between;margin-top:20px">
       <div class="section-title" style="margin:0">قائمة الطلاب <span class="count-badge num">${ar(n)} / ${ar(MAX_STUDENTS)}</span></div>
@@ -2762,7 +3436,11 @@ async function deleteClass(id, { skipConfirm = false } = {}) {
   const data = dataOf(id);
   const sched = Array.isArray(S.settings.schedule) ? S.settings.schedule.slice() : [];
   const relK = secKey(c);
-  const relDoc = relK && C.share ? (S.share[relK] || { label: c.label, names: c.names.slice(), data: JSON.parse(JSON.stringify(dataOf(id))), owner: { u: meU(), name: meName() } }) : null;
+  // نسخة التحرير تُبنى من بيانات الصف على هذا الجهاز (الأحدث: تشمل ما وصل من الخادم وما رُصد هنا) — لا من
+  // نسخة الشعبة المحفوظة التي قد تكون أقدم فتُرجع درجات الشعبة للوراء. شعبة يملكها غيري: لا تحرير.
+  const sh0 = relK && S.share[relK];
+  const mineSec = !sh0 || !sh0.owner || !sh0.owner.u || sh0.owner.u === meU();
+  const relDoc = relK && C.share && mineSec ? { ...(sh0 || {}), label: c.label, names: c.names.slice(), data: JSON.parse(JSON.stringify(dataOf(id))), owner: (sh0 && sh0.owner) || { u: meU(), name: meName() } } : null;
   S.classes.splice(pos, 1);
   delete S.grades[id];
   await saveClassesNow();
@@ -2939,14 +3617,14 @@ function TransferOut(p) {
   const d = dataOf(c.id);
   const q = S.ui.search.trim();
   const qk = q ? nameKey(q) : '';
-  const list = c.names.map((nm, i) => ({ nm, i })).filter(({ nm, i }) => !qk || nameKey(nm).includes(qk) || String(i + 1) === q);
+  const list = c.names.map((nm, i) => ({ nm, i })).filter(({ nm, i }) => !qk || nameKey(nm).includes(qk) || numIs(i, q));
   const k = p.sel.size;
   return T`${appbar({ title: tr('نقل طلاب'), sub: esc(c.label) })}
   <div class="wrap stack">
     <div class="alert info">${icon('info')}<div class="grow"><strong>اختر الطلاب المنقولين</strong><p style="margin:0">تنتقل أسماؤهم مع كل درجاتهم الأسبوعية والنهائية. أرسل الملف للمعلم الجديد (واتساب أو بريد) ليستقبله من «استقبال طلاب منقولين»، أو انقلهم لصف آخر عندك.</p></div></div>
     <div class="search">${icon('search')}<input class="input" type="search" data-search placeholder="ابحث باسم الطالب" value="${esc(q)}" aria-label="بحث"></div>
-    <div class="row" style="justify-content:space-between"><span class="count-badge num">${k ? T`اخترت ${students(k)}` : tr('لم تختر أحدًا')}</span>
-      <span><button type="button" class="btn sm ghost" data-act="sel-all" data-v="1">تحديد الكل</button><button type="button" class="btn sm ghost" data-act="sel-all" data-v="0">إلغاء الكل</button></span></div>
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap"><span class="count-badge num">${k ? T`اخترت ${students(k)}` : tr('لم تختر أحدًا')}</span>
+      <span style="display:flex;flex-wrap:wrap"><button type="button" class="btn sm ghost" data-act="sel-all" data-v="1">تحديد الكل</button><button type="button" class="btn sm ghost" data-act="sel-all" data-v="0">إلغاء الكل</button></span></div>
     <div class="list">${list.map(({ nm, i }) => `<label class="pick"><input type="checkbox" data-sel="${i}" ${p.sel.has(i) ? 'checked' : ''}><span class="stu-num num">${ar(i + 1)}</span><span class="grow">${esc(nm)}</span>${studentHasGrades(d, i) ? tr('<span class="meta">له درجات</span>') : ''}</label>`).join('') || tr('<p class="hint" style="padding:16px">لا نتائج</p>')}</div>
     <div class="card stack" style="position:sticky;bottom:calc(var(--safe-b) + 8px);box-shadow:var(--shadow-lg)">
       ${C.share ? T`<button type="button" class="btn primary block" data-act="transfer-cloud" ${k ? '' : 'disabled'}>${icon('send')} نقل لشعبة أخرى — يصل لمعلمها فورًا</button>` : ''}
@@ -3135,7 +3813,7 @@ function Settings() {
     <div class="section-title">بياناتي</div>
     <div class="card stack">
       <div class="field"><label for="s-teacher">اسم المعلم</label><input id="s-teacher" class="input" data-setting="teacher" value="${esc(st.teacher)}" placeholder="اكتب اسمك" autocomplete="name"></div>
-      <div class="field"><label for="s-subject">المادة (المجال الدراسي)</label><input id="s-subject" class="input" data-setting="subject" value="${esc(st.subject)}" placeholder="مثل: الحاسوب"></div>
+      <div class="field"><label for="s-subject">المادة (المجال الدراسي)</label><input id="s-subject" class="input" data-setting="subject" value="${esc(subjectLabel(st.subject))}" placeholder="مثل: الحاسوب"></div>
       <div class="field"><label for="s-year">العام الدراسي</label><input id="s-year" class="input" data-setting="year" value="${esc(st.year)}" placeholder="مثل: 2026 / 2027"></div>
       <p class="hint">تظهر في رأس الكشوف والتقارير وبطاقة الطالب.</p>
     </div>
@@ -3349,13 +4027,14 @@ async function printHTML(R, html, title) {
   let root = document.getElementById('print-root');
   if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.appendChild(root); }
   root.innerHTML = html;
-  const oldTitle = document.title;
   document.title = String(title).replace(/[\\/:*?"<>|]+/g, '_');
+  let how = '';
   try {
-    const how = await platform.print(document.title);
+    how = await platform.print(document.title);
     if (how === 'unsupported') toast(tr('الطباعة غير متاحة على هذا الجهاز. جرّب من الكمبيوتر أو صدّر Excel.'), { err: true, ms: 6000 });
   } catch { toast(tr('تعذّرت الطباعة على هذا الجهاز'), { err: true }); }
-  setTimeout(() => { document.title = oldTitle; }, 1500);
+  // طباعة المتصفح تعيد العنوان بنفسها؛ غيرها (أندرويد/غير مدعوم/خطأ) نعيده هنا لعنوان التطبيق الأصلي
+  if (how !== 'web') setTimeout(() => { document.title = platform.appTitle; }, 1500);
 }
 async function printReport(kind, c, idx, part = 'all') {
   if (!c) return;
@@ -3371,13 +4050,14 @@ async function printReport(kind, c, idx, part = 'all') {
   if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.appendChild(root); }
   root.innerHTML = html;
   const title = kind === 'attendance' ? T`كشف_الحضور_${c.label}` : kind === 'student' ? T`تقرير_${c.names[idx]}` : T`كشف_الدرجات_${c.label}`;
-  const oldTitle = document.title;
   document.title = title.replace(/[\\/:*?"<>|]+/g, '_');
+  let how = '';
   try {
-    const how = await platform.print(document.title);
+    how = await platform.print(document.title);
     if (how === 'unsupported') toast(tr('الطباعة غير متاحة على هذا الجهاز. جرّب من الكمبيوتر أو صدّر Excel.'), { err: true, ms: 6000 });
   } catch { toast(tr('تعذّرت الطباعة على هذا الجهاز'), { err: true }); }
-  setTimeout(() => { document.title = oldTitle; }, 1500);
+  // طباعة المتصفح تعيد العنوان بنفسها؛ غيرها (أندرويد/غير مدعوم/خطأ) نعيده هنا لعنوان التطبيق الأصلي
+  if (how !== 'web') setTimeout(() => { document.title = platform.appTitle; }, 1500);
 }
 
 // ===== تحدي الشعب: مقارنة إيجابية بين صفوف المعلم =====
@@ -3398,7 +4078,7 @@ function showChallenge() {
       <span class="ch-medal" aria-hidden="true">${r.stars && k < 3 ? medal[k] : ar(k + 1)}</span>
       <span class="grow"><strong>${esc(r.c.label)}</strong>
         <span class="ch-bar" aria-hidden="true"><span style="inline-size:${Math.round((r.per / maxPer) * 100)}%"></span></span>
-        <small class="muted num">⭐ ${ar(r.stars)} نجمة · ${ar(Math.round(r.per * 10) / 10)} لكل طالب${r.att == null ? '' : T` · الحضور ${ar(Math.round(r.att * 100))}%`}</small></span>
+        <small class="muted num">⭐ ${r.stars ? starsN(r.stars) : tr('بدون نجوم')} ·${ar(Math.round(r.per * 10) / 10)} لكل طالب${r.att == null ? '' : T` · الحضور ${ar(Math.round(r.att * 100))}%`}</small></span>
     </li>`).join('');
   openSheet(T`<h2>⚔️ تحدي الشعب</h2>
     <p class="hint">الشعبة الأولى هي الأكثر نجوم تميّز لكل طالب — عادلة مهما كان عدد الطلاب. وعند التعادل: الأعلى حضورًا.</p>
@@ -3406,11 +4086,21 @@ function showChallenge() {
     <div class="actions"><button type="button" class="btn primary" data-x autofocus>تم</button></div>`, { wide: true, label: tr('تحدي الشعب') }).sheet.addEventListener('click', (e) => { if (e.target.closest('[data-x]')) e.currentTarget.querySelector('.sheet-x').click(); });
 }
 
+// عدد النجوم بتمييز عربي صحيح: ١ نجمة واحدة، ٢ نجمتان، ٣–١٠ نجوم، ٠ و١١+ نجمة
+function starsN(n) {
+  if (n === 1) return tr('نجمة واحدة');
+  if (n === 2) return tr('نجمتان');
+  if (n % 100 >= 3 && n % 100 <= 10) return T`${ar(n)} نجوم`;
+  return T`${ar(n)} نجمة`;
+}
 // ===== شهادة تقدير لطالب: سبب مقترح يعدّله المعلم، ثم طباعة =====
 function certReason(c, i) {
   const d = dataOf(c.id); const n = starCount(d, i);
-  if (n && isTopStar(d, c.names.length, i)) return T`لحصوله على أكثر نجوم التميّز في الصف (${ar(n)} نجوم)`;
-  if (n) return T`لحصوله على ${ar(n)} من نجوم التميّز`;
+  if (n && isTopStar(d, c.names.length, i)) return T`لحصوله على أكثر نجوم التميّز في الصف (${starsN(n)})`;
+  if (n === 1) return tr('لحصوله على نجمة تميّز واحدة');
+  if (n === 2) return tr('لحصوله على نجمتين من نجوم التميّز');
+  if (n % 100 >= 3 && n % 100 <= 10) return T`لحصوله على ${ar(n)} من نجوم التميّز`;
+  if (n) return T`لحصوله على ${ar(n)} نجمة من نجوم التميّز`;
   const a = attendanceSummary(d, c.names.length)[i];
   if (a && a.present >= 3 && !a.count) return tr('لالتزامه بالحضور الكامل');
   return tr('لتميّزه واجتهاده ومشاركته الفعّالة');
@@ -3683,13 +4373,21 @@ function Live() {
         ${c ? T`<button type="button" class="btn block" data-act="open-class" data-id="${c.id}">${icon('edit')} ارصد «${esc(c.label)}»</button>` : ''}
         <button type="button" class="btn ${L.blank ? 'primary' : 'soft'} lg block" data-act="live-blank">${icon(L.blank ? 'eye' : 'eyeOff')} ${L.blank ? tr('إظهار الدرجات') : tr('إخفاء الدرجات مؤقتًا')}</button>
         <button type="button" class="btn danger block" data-act="live-stop">${icon('power')} إيقاف العرض</button>`;
+  } else if (L.phase === 'resuming' && resumeSlow()) {
+    // مضى وقت بلا رجوع: غالبًا أُعيد تحميل صفحة الكمبيوتر (F5) فصار لها رمز جديد
+    body = T`<div class="alert warn" data-testid="resume-slow">${icon('warn')}<div class="grow"><strong>لم يرجع الاتصال تلقائيًا</strong><p style="margin:0">ربما أُعيد فتح صفحة العرض في الكمبيوتر. صوّر الرمز الجديد الظاهر فيه أو اكتبه.</p></div></div>
+      <button type="button" class="btn primary lg block" data-act="live-scan">${icon('camera')} صوّر الرمز الجديد</button>
+      <button type="button" class="link-btn" data-act="live-paste">اكتب الرمز الظاهر في الكمبيوتر</button>
+      <button type="button" class="btn ghost block" data-act="live-stop">إيقاف المشاركة</button>`;
   } else if (L.phase === 'resuming') {
     body = T`<div class="live-wait"><span class="spinner-lg" aria-hidden="true"></span><h3>جارٍ إعادة الاتصال تلقائيًا…</h3><p class="hint">لا حاجة لتصوير الرمز من جديد. إن طال الانتظار صوّر الرمز الظاهر في الكمبيوتر.</p></div>
       <button type="button" class="btn block" data-act="live-scan">${icon('camera')} صوّر رمز الكمبيوتر</button>
+      <button type="button" class="link-btn" data-act="live-paste">اكتب الرمز الظاهر في الكمبيوتر</button>
       <button type="button" class="btn ghost block" data-act="live-stop">إيقاف المشاركة</button>`;
   } else if (L.phase === 'lost') {
     body = T`<div class="alert err">${icon('warn')}<div class="grow"><strong>انقطع الاتصال بالكمبيوتر</strong><p style="margin:0">قد يكون الجوال قُفل أو تغيّرت الشبكة. صوّر الرمز الظاهر في الكمبيوتر (في الشريط السفلي «اعرض الرمز»).</p></div></div>
       <button type="button" class="btn primary lg block" data-act="live-scan">${icon('refresh')} صوّر الرمز الجديد</button>
+      <button type="button" class="link-btn" data-act="live-paste">اكتب الرمز الظاهر في الكمبيوتر</button>
       <button type="button" class="btn block" data-act="live-reset">رجوع</button>`;
   }
   const step3 = T`<section class="live-step"><h3><span class="step-n">${ar(L.mode === 'manage' ? 2 : 3)}</span> اربط بالكمبيوتر</h3>${body}</section>`;
@@ -3836,6 +4534,7 @@ function setLiveState(st) {
   L.state = st;
   if (st === 'connected') {
     L.phase = 'connected';
+    L.resumeT0 = 0; clearTimeout(L.resumeTimer);
     stopScanner(); stopFrames();
     sendHello();
     if (L.mode === 'manage') sendState(); else sendSnapshot();
@@ -3878,9 +4577,17 @@ function restoreLive() {
 }
 
 // الرجوع التلقائي: نجلب رمز الكمبيوتر الجديد من الوسيط (بنفس المفتاح) ونتصل بلا مسح
+// بعد ~٢٠ ثانية بلا رجوع نطلب من المعلم تصوير/كتابة الرمز الجديد (بدل «جارٍ إعادة الاتصال» بلا نهاية)
+const RESUME_SLOW_MS = 20000;
+function resumeSlow() { return !!L.resumeT0 && Date.now() - L.resumeT0 > RESUME_SLOW_MS; }
 async function tryResume() {
   if (!L.room || L.resumeLoop || L.state === 'connected') return;
   L.resumeLoop = true;
+  L.resumeT0 = Date.now();
+  clearTimeout(L.resumeTimer);
+  L.resumeTimer = setTimeout(() => {
+    if (L.state !== 'connected' && (L.phase === 'resuming' || L.phase === 'lost')) { if (route().name === 'live') render(); else renderShareBar(); }
+  }, RESUME_SLOW_MS + 300);
   const m = await liveMod();
   const t0 = Date.now();
   try {
@@ -4120,7 +4827,7 @@ async function applyRemoteOp(m) {
   try {
     if (m.type === 'put-classes' && Array.isArray(m.classes)) {
       const clean = m.classes.filter((c) => c && typeof c.id === 'string' && c.id.length < 40 && typeof c.label === 'string' && Array.isArray(c.names))
-        .slice(0, 100).map((c) => ({ id: c.id, label: c.label.slice(0, 100), names: c.names.slice(0, MAX_STUDENTS).map((x) => String(x ?? '').slice(0, 120)) }));
+        .slice(0, 100).map((c) => ({ id: c.id, label: c.label.slice(0, 100), names: c.names.slice(0, MAX_STUDENTS).map((x) => String(x ?? '').slice(0, 120)), ...soloOf(cls(c.id)) })); // «خاص» يبقى كما هو في الجوال
       const ids = new Set(clean.map((c) => c.id));
       for (const id of Object.keys(S.grades)) if (!ids.has(id)) { delete S.grades[id]; await localStore.deleteGrades(id); }
       for (const c of clean) if (!S.grades[c.id]) { S.grades[c.id] = emptyClassData(); await localStore.saveGrades(c.id, S.grades[c.id]); }
@@ -4164,6 +4871,7 @@ function liveStop() {
   L.room = null; L.usedOffers = new Set();
   clearLiveRoom();
   if (L.resumeAbort) { L.resumeAbort.abort(); L.resumeAbort = null; }
+  L.resumeT0 = 0; clearTimeout(L.resumeTimer);
   if (link) llog('stopped');
   if (platform.sharingStop) platform.sharingStop();
   L.state = 'idle'; L.phase = 'setup'; L.blank = false;
@@ -4204,6 +4912,7 @@ document.addEventListener('click', async (e) => {
     case 'report-attendance': printReport('attendance', cls(el.dataset.id)); break;
     case 'report-student': {
       const c = cls(el.dataset.id);
+      if (!c || !c.names.length) { toast(tr('لا يوجد طلاب في هذا الصف')); break; }
       const i = await pickStudent(c, tr('تقرير أي طالب؟'));
       if (i != null) printReport('student', c, i);
       break;
@@ -4248,7 +4957,11 @@ document.addEventListener('click', async (e) => {
     case 'copy-site': if (await platform.copyText(siteUrl())) toast(tr('نُسخ الرابط ✓')); break;
     case 'cloud-logout': cloudLogout(); break;
     case 'cloud-sync': if (C.sync) { C.sync.pull(); C.sync.flushSoon(10); toast(tr('جارٍ المزامنة…')); } break;
-    case 'side-toggle': S.ui.sideHidden = !S.ui.sideHidden; setDeskPref('gfu-side', S.ui.sideHidden); render(); break;
+    case 'side-toggle':
+      S.ui.sideHidden = !S.ui.sideHidden; setDeskPref('gfu-side', S.ui.sideHidden);
+      // الفلتر يعيش في اللوحة: إخفاؤها يلغيه (لا تبقى القائمة مفلترة بلا أي إشارة)
+      if (S.ui.sideHidden && ((S.ui.filter || 'all') !== 'all' || S.ui.missingOnly)) { setFilter('all'); toast(tr('أُلغي فلتر الطلاب — أظهر لوحة الأدوات لاستعماله')); }
+      render(); break;
     case 'school-code': if (C.session) openSchoolCodeSheet(); break;
     case 'dept': if (C.session) openDeptSheet(C.dept === ''); break;
     case 'dept-open': await deptOpen(el.dataset.k); break;
@@ -4263,6 +4976,14 @@ document.addEventListener('click', async (e) => {
     case 'dept-sec-excel': { const x = await deptPickSection(tr('كشف أي شعبة؟')); if (x) await exportXlsxFor(virtualClass(x)); break; }
     case 'no-account': S.meta.noAccount = true; await store.setMeta('noAccount', true).catch(() => {}); S.stack = [{ name: 'home', p: {} }]; render(); break;
     case 'notif': openNotif(); break;
+    case 'day-view': S.ui.dayView = el.dataset.v === 'today' ? 'today' : 'next'; render(); break;
+    case 'sub-absent': openSubSheet('absent'); break;
+    case 'sub-urgent': openSubSheet('urgent'); break;
+    case 'sub-accept': await acceptSub(el.dataset.id); break;
+    case 'sub-decline': declineSub(el.dataset.id); break;
+    case 'sub-cancel': await cancelSub(el.dataset.id); break;
+    case 'sub-reopen': reopenSub(el.dataset.id); break;
+    case 'sub-withdraw': await withdrawSub(el.dataset.id); break;
     case 'host-full': hostCmd('full'); break;
     case 'host-disconnect': hostCmd('disconnect'); break;
     case 'rail-toggle': setDeskPref('gfu-rail', !deskPref('gfu-rail')); renderNav(); break;
@@ -4277,7 +4998,8 @@ document.addEventListener('click', async (e) => {
       const cupMoved = topBefore !== [...topNow].join();
       markDirty(c.id); livePatchItems(c.id, w, i); haptic(on ? 'success' : 'light');
       { const row = main().querySelector(`[data-stu="${i}"]`); if (row && (row.tagName === 'TR' || cupMoved)) rerenderList(); else if (row) row.outerHTML = stuRow(c, d, w, i); }
-      if (on && cupMoved && topNow.has(i)) toast(T`🏆 ${c.names[i].split(' ')[0]}: صار الأكثر نجومًا!`);
+      if (on && cupMoved && topNow.has(i) && topNow.size === 1) toast(T`🏆 ${c.names[i].split(' ')[0]}: صار الأكثر نجومًا!`);
+      else if (on && cupMoved && topNow.has(i)) toast(T`🏆 ${c.names[i].split(' ')[0]}: تعادل على الأكثر نجومًا!`);
       else if (on) toast(T`⭐ ${c.names[i].split(' ')[0]}: نجمة تميّز في الأسبوع ${ar(w)}`);
       break;
     }
@@ -4294,8 +5016,7 @@ document.addEventListener('click', async (e) => {
         toast(T`${c.names[i].split(' ')[0]}: غائب (أصفار)`, { ms: 10000, action: { label: tr('تراجع'), fn: () => {
           setAbsent(d, w, i, false); prev.forEach((v, k) => setItem(d, w, i, k, v));
           markDirty(c.id); livePatchItems(c.id, w, i);
-          const r2 = main().querySelector(`[data-stu="${i}"]`); if (r2 && r2.tagName === 'TR') rerenderList(); else if (r2) r2.outerHTML = stuRow(c, d, w, i);
-          refreshStudent(c, w, i);
+          if (route().name === 'class') repaintRow(c, w, i);
         } } });
         if (!wasDone) { advanceFrom(c, w, i); hideIfMissingOnly(i); }
       }
@@ -4327,9 +5048,11 @@ document.addEventListener('click', async (e) => {
       const c = cls(p.id); const i = +el.dataset.idx; const k = +el.dataset.k;
       const res = await keypad({ title: `${FINS[k].label} — ${c.names[i]}`, max: FINS[k].max, value: getFin(dataOf(c.id), i)[k] });
       if (!res) break;
+      const wasDone = finDone(dataOf(c.id), i);
       setFin(dataOf(c.id), i, k, res.value);
       markDirty(c.id); livePatchFin(c.id, i); haptic('light');
       refreshStudent(c, 'fin', i, { rerenderInputs: true });
+      if (!wasDone && finDone(dataOf(c.id), i)) hideIfMissingOnly(i, () => finDone(dataOf(c.id), i));
       break;
     }
     case 'week-step': {
@@ -4343,7 +5066,7 @@ document.addEventListener('click', async (e) => {
     case 'class-menu': showClassMenu(p); break;
     case 'open-student': {
       const idx = +el.dataset.idx;
-      if (ASIDE.matches && r.name === 'class' && !S.ui.sideHidden) { S.ui.selected = { id: p.id, idx }; refreshAside(); }
+      if (ASIDE.matches && r.name === 'class' && !S.ui.sideHidden) { S.ui.selected = { id: p.id, idx }; refreshAside(); revealAside(); }
       else go('student', { id: p.id, idx, week: typeof p.tab === 'number' ? p.tab : null });
       break;
     }
@@ -4484,6 +5207,8 @@ document.addEventListener('click', async (e) => {
         const code = s.sheet.querySelector('[data-code]').value.trim();
         s.close();
         if (b.dataset.x === '1' && code) {
+          // رمز جديد من المعلم: نوقف محاولة الرجوع للقديم (المرحلة أولًا حتى لا تعود حلقة الرجوع للعمل)
+          if (L.phase === 'resuming' || L.phase === 'lost') { L.phase = 'connecting'; if (L.resumeAbort) { try { L.resumeAbort.abort(); } catch { /* */ } } }
           liveMod().then(async (m) => {
             const sc = m.normShortCode(code);
             if (sc) {
@@ -4600,7 +5325,9 @@ function rerenderList() {
     }
   }
   if (window.scrollY !== winY) window.scrollTo(0, winY);
-  if (active) { const s = box.querySelector('[data-search]'); s.focus(); try { s.setSelectionRange(pos, pos); } catch { /* */ } }
+  // الكمبيوتر: البحث في الرأس (خارج المنطقة المعاد رسمها) فيبقى مركّزًا كما هو
+  const sIn = active && box.querySelector('[data-search]');
+  if (sIn) { sIn.focus(); try { sIn.setSelectionRange(pos, pos); } catch { /* */ } }
   // الكمبيوتر: حالة الأسبوع في الرأس (خارج منطقة الجدول التي أُعيد رسمها)
   const hs = WIDE.matches && document.querySelector('.hdr-status');
   if (hs) { const d = dataOf(c.id); const n = c.names.length; const w = r.p.tab;
@@ -4620,7 +5347,7 @@ async function onScoreAction(act, el, p) {
     markDirty(c.id); livePatchItems(c.id, w, i);
     haptic('success');
     refreshStudent(c, w, i, { rerenderInputs: true });
-    toast(T`${c.names[i].split(' ')[0]}: كامل`, { ms: 6000, action: { label: tr('تراجع'), fn: () => { prev.forEach((v, k) => setItem(d, w, i, k, v)); markDirty(c.id); livePatchItems(c.id, w, i); const row = main().querySelector(`[data-stu="${i}"]`); if (row && row.tagName !== 'TR') row.outerHTML = stuRow(c, d, w, i); else refreshStudent(c, w, i, { rerenderInputs: true }); refreshStudent(c, w, i); } } });
+    toast(T`${c.names[i].split(' ')[0]}: كامل`, { ms: 6000, action: { label: tr('تراجع'), fn: () => { prev.forEach((v, k) => setItem(dataOf(c.id), w, i, k, v)); markDirty(c.id); livePatchItems(c.id, w, i); if (route().name === 'class') repaintRow(c, w, i); } } });
     if (!wasDone) { advanceFrom(c, w, i); hideIfMissingOnly(i); }
     return;
   }
@@ -4640,6 +5367,32 @@ async function onScoreAction(act, el, p) {
   if (!wasDone && nowDone) { advanceFrom(c, w, i); hideIfMissingOnly(i); }
 }
 
+// يربط ترتيب الطلاب وقت التعبئة (before) بالترتيب الحالي (now): old index → new index أو null إن تعذّر.
+// ١) نفس المكان ونفس الاسم ٢) نفس الاسم بالترتيب (الأسماء المكررة: الأول للأول والثاني للثاني)
+// ٣) طالب غُيّر اسمه في مكانه — فقط إن لم يُعَد ترتيب القائمة (كل من طابق بقي في مكانه ونفس العدد)،
+//    أو طالب واحد فقط تغيّر اسمه وإن أُعيد الترتيب. غير ذلك: null (لا نخمّن، ويُبلَّغ المعلم)
+function mapStudentsSince(before, now) {
+  const map = new Array(before.length).fill(null);
+  const used = new Set();
+  const same = before.length === now.length;
+  if (same) before.forEach((nm, j) => { if (now[j] === nm) { map[j] = j; used.add(j); } });
+  before.forEach((nm, j) => {
+    if (map[j] != null) return;
+    const x = now.findIndex((v, y) => v === nm && !used.has(y));
+    if (x >= 0) { map[j] = x; used.add(x); }
+  });
+  const inPlace = same && map.every((x, j) => x == null || x === j);
+  if (inPlace) {
+    const old = new Set(before);
+    map.forEach((x, j) => { if (x == null && !used.has(j) && !old.has(now[j])) { map[j] = j; used.add(j); } });
+  } else if (same) {
+    // أُعيد الترتيب لكن طالب واحد فقط تغيّر اسمه: لا لبس فيه
+    const lostOld = map.map((x, j) => (x == null ? j : -1)).filter((j) => j >= 0);
+    const freeNow = now.map((_, y) => y).filter((y) => !used.has(y));
+    if (lostOld.length === 1 && freeNow.length === 1) map[lostOld[0]] = freeNow[0];
+  }
+  return map;
+}
 async function quickFill(p, which) {
   const c = cls(p.id); const w = p.tab; const d = dataOf(c.id);
   const ks = which === 'all' ? CRIT.map((_, k) => k) : [+which];
@@ -4659,13 +5412,26 @@ async function quickFill(p, which) {
   const touched = [...new Set(plan.map(([i]) => i))];
   touched.forEach((i) => livePatchItems(c.id, w, i));
   haptic('success');
+  // التراجع يتبع الطالب (لو تغيّر الترتيب أو أُضيف طالب)، ولا يمس خانة عدّلها المعلم بعد التعبئة ولا طالبًا صار غائبًا
+  const namesAt = c.names.slice();
   const undo = () => {
-    plan.forEach(([i, k]) => setItem(d, w, i, k, null));
-    markDirty(c.id);
-    touched.forEach((i) => livePatchItems(c.id, w, i));
     S.ui.undo = null;
-    rerenderList(); refreshChip(c, w); refreshAside();
-    toast(tr('تم التراجع'));
+    const cc = cls(c.id);
+    if (!cc) return;
+    const dd = dataOf(cc.id);
+    const map = mapStudentsSince(namesAt, cc.names);
+    const changed = new Set();
+    const lost = new Set();
+    plan.forEach(([i0, k]) => {
+      const i = map[i0];
+      if (i == null) { lost.add(i0); return; }
+      if (isAbsent(dd, w, i)) return;
+      if (getItems(dd, w, i)[k] === CONFIG.itemMax) { setItem(dd, w, i, k, null); changed.add(i); }
+    });
+    if (changed.size) { markDirty(cc.id); changed.forEach((i) => livePatchItems(cc.id, w, i)); }
+    if (route().name === 'class') { rerenderList(); refreshChip(cc, w); refreshAside(); }
+    if (lost.size) toast(T`تم التراجع — ما عدا ${students(lost.size)} تغيّر اسمهم أو ترتيبهم؛ راجع درجاتهم بنفسك`, { err: true, ms: 6000 });
+    else toast(tr('تم التراجع'));
   };
   // يبقى زر التراجع ظاهرًا في شريط الإجراءات حتى تعبئة أخرى أو تغيير الأسبوع
   S.ui.undo = { classId: c.id, week: w, label: which === 'all' ? T`الكل ${ar(CONFIG.itemMax)}` : `${CRIT[+which].short} ${ar(CONFIG.itemMax)}`, fn: undo };
@@ -4768,7 +5534,19 @@ function openRandomPick(p) {
   let cur = null; let fresh = false; let saved = false; let spinning = false;
   let rot = 0; let wheelFor = ''; let pop = false;
   const present = () => c.names.map((_, i) => i).filter((i) => !isAbsent(dataOf(c.id), w, i));
-  const paint = () => {
+  // يبقى التركيز داخل النافذة بعد إعادة الرسم (حتى يعمل Escape) — نفس الزر إن وُجد، وإلا النافذة نفسها
+  s.sheet.tabIndex = -1;
+  const keepFocus = (fn) => {
+    const a = document.activeElement;
+    const was = a && (box.contains(a) || a === document.body || a === s.sheet);
+    const sel = a && box.contains(a) ? (a.dataset.rv != null ? `[data-rv="${a.dataset.rv}"]` : a.hasAttribute('data-rp-next') ? '[data-rp-next]' : null) : null;
+    fn();
+    if (!was || !s.sheet.isConnected) return;
+    const t = sel && box.querySelector(sel);
+    if (t && !t.disabled) t.focus({ preventScroll: true }); else if (document.activeElement !== s.sheet) s.sheet.focus({ preventScroll: true });
+  };
+  const paint = () => keepFocus(paintNow);
+  const paintNow = () => {
     const all = present();
     if (!all.length) { box.innerHTML = T`<p class="hint">لا يوجد طلاب حاضرون في هذا الأسبوع</p>`; wheelBox.innerHTML = ''; return; }
     const used = pickedRound.get(key) || new Set();
@@ -4955,6 +5733,7 @@ function onScoreInput(t, p) {
   if (errEl) errEl.textContent = '';
   const d = dataOf(c.id);
   if (isFin) {
+    const wasDone = finDone(d, i);
     setFin(d, i, k, res.value);
     markDirty(c.id); livePatchFin(c.id, i);
     const el = main().querySelector(`[data-stu="${i}"]`);
@@ -4962,6 +5741,7 @@ function onScoreInput(t, p) {
     if (el) {
       const p1 = el.querySelector('[data-p1]'); if (p1) p1.textContent = fmt(periodScore(d, i, 1));
     }
+    if (!wasDone && finDone(d, i)) hideIfMissingOnly(i, () => finDone(dataOf(c.id), i));
   } else {
     const { wasDone, nowDone } = changeItem(c, p.tab, i, k, res.value);
     refreshStudent(c, p.tab, i);
@@ -4988,6 +5768,33 @@ document.addEventListener('keydown', (e) => {
   }
   if (next) { next.focus(); next.select(); keepVisible(next); }
 });
+// قيمة مرفوضة (مثل ٧ من ٥، أو ١٥ من ١٠) لا تبقى في الخانة بعد الخروج منها: نرجع الدرجة التي كانت قبل الكتابة
+// (حتى لا يبقى «١» من أول حرف في «١٥») ونُبقي رسالة الخطأ
+const scoreOf = (t) => {
+  const r = route();
+  const c = r.name === 'class' && cls(r.p.id);
+  if (!c) return undefined;
+  const d = dataOf(c.id); const i = +t.dataset.idx; const k = +t.dataset.k;
+  if (t.dataset.score === 'fin') return getFin(d, i)[k];
+  return typeof r.p.tab === 'number' ? getItems(d, r.p.tab, i)[k] : undefined;
+};
+document.addEventListener('focusin', (e) => {
+  const t = e.target;
+  if (!t.matches || !t.matches('input[data-score]')) return;
+  const v = scoreOf(t);
+  if (v !== undefined) t.dataset.orig = v == null ? '' : String(v);
+});
+document.addEventListener('focusout', (e) => {
+  const t = e.target;
+  if (!t.matches || !t.matches('input[data-score].bad') || t.dataset.orig == null) return;
+  const r = route();
+  if (r.name !== 'class' || scoreOf(t) === undefined) return;
+  const errEl = t.parentElement.querySelector('[data-err]');
+  const msg = errEl ? errEl.innerHTML : '';
+  t.value = t.dataset.orig === '' ? '' : ar(+t.dataset.orig);
+  onScoreInput(t, r.p); // يرجع الدرجة المحفوظة لما كانت عليه (ويحدّث المجموع والعرض الحي)
+  if (errEl) errEl.innerHTML = msg;
+});
 function keepVisible(el) { setTimeout(() => el.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); }
 document.addEventListener('focusin', (e) => {
   if (e.target.matches && e.target.matches('input, textarea') && navigator.maxTouchPoints > 0) setTimeout(() => e.target.scrollIntoView({ block: 'center' }), 300);
@@ -5004,8 +5811,9 @@ async function loadState() {
   S.classes = all.classes || [];
   S.settings = { ...CONFIG.defaultSettings, ...(all.settings || {}) };
   // المادة الافتراضية «الحاسوب» (أو Computer في الواجهة الإنجليزية) إن كانت فارغة أو هي الافتراضية باللغة الأخرى
-  { const ds = CONFIG.defaultSubject; const want = ds[lang() === 'en' ? 'en' : 'ar'];
-    if (!S.settings.subject || (Object.values(ds).includes(S.settings.subject) && S.settings.subject !== want)) S.settings.subject = want; }
+  // تُحفظ دائمًا بالعربي (تدخل كشف الإكسل) — وإن كانت محفوظة بالإنجليزي من نسخة سابقة نرجّعها عربية
+  { const ds = CONFIG.defaultSubject; const dep = CONFIG.departments.find((x) => x.en === S.settings.subject);
+    if (!S.settings.subject || S.settings.subject === ds.en) S.settings.subject = ds.ar; else if (dep) S.settings.subject = dep.ar; }
   S.grades = all.grades || {};
   S.meta = all.meta || {};
   // الأسماء دائمًا بالترتيب الأبجدي: كل صف قديم غير مرتب يُرتب عند التشغيل (الأسماء ودرجاتها معًا على هذا الجهاز).
@@ -5080,7 +5888,8 @@ async function boot() {
   if (cloudSession && cloudSession.eph) localStore.useMemory(); // كمبيوتر مشترك: لا نقرأ ولا نكتب بيانات هذا الجهاز
   try {
     await loadState();
-    if (cloudSession && cloudSession.eph) S.settings.tourDone = true;
+    // الكمبيوتر (ذاكرة فقط): اللغة تفضيل هذا الجهاز (gfu-lang) — لا نفرض العربية الافتراضية بعد كل تحميل
+    if (cloudSession && cloudSession.eph) { S.settings.tourDone = true; S.settings.lang = lang(); }
     if (IOS_WEB && !cloudSession) S.settings.tourDone = true; // شاشة الدخول أولًا
   } catch {
     main().innerHTML = T`<div class="wrap"><div class="alert err">${icon('warn')}<div class="grow"><strong>تعذّر فتح التخزين</strong><p>قد يكون المتصفح في وضع التصفح الخاص أو يمنع حفظ البيانات. افتح التطبيق في وضع عادي.</p></div></div></div>`;
@@ -5109,7 +5918,7 @@ async function boot() {
     S.settings.tourDone = true;
     setTimeout(() => { history.replaceState(history.state, '', location.pathname + location.hash); openCloudLogin(true); }, 300);
   }
-  try { if (sessionStorage.getItem('gfu-cloud-ended')) { sessionStorage.removeItem('gfu-cloud-ended'); setTimeout(() => toast(tr('خرجت من حسابك تلقائيًا (مرّت ساعة ونصف). سجّل الدخول من جديد للمتابعة.'), { ms: 9000 }), 500); } } catch { /* */ }
+  try { const why = sessionStorage.getItem('gfu-cloud-ended'); if (why) { sessionStorage.removeItem('gfu-cloud-ended'); setTimeout(() => toast(why === 'lesson' ? tr('انتهت الحصة — خرجت من حسابك. سجّل الدخول من جديد للمتابعة.') : why === 'out' ? tr('خرجت من حسابك. سجّل الدخول من جديد للمتابعة.') : tr('خرجت من حسابك تلقائيًا (مرّت ساعة ونصف). سجّل الدخول من جديد للمتابعة.'), { ms: 9000 }), 500); } } catch { /* */ }
   if (platform.isNative && !REMOTE) {
     const LN = platform.plugin('LocalNotifications');
     if (LN) {
@@ -5151,6 +5960,6 @@ async function boot() {
 }
 
 // واجهة صغيرة للاختبارات الآلية فقط (لا تحوي بيانات)
-window.__app = { S, L, C, go, flushSave, render };
+window.__app = { S, L, C, go, flushSave, render, toast, askLessonEnd };
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

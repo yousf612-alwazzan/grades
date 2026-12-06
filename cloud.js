@@ -94,8 +94,12 @@ export function merge3(base, local, remote) {
     }
     return out;
   }
-  if (Array.isArray(local) && Array.isArray(remote) && Array.isArray(base) && local.length === remote.length && base.length === local.length && local.every((x) => x === null || typeof x !== 'object')) {
-    return local.map((x, i) => merge3(base[i], x, remote[i])); // بنود الدرجات الأربعة: كل بند وحده
+  // بنود الدرجات الأربعة: كل بند وحده. طالب لم يُرصد له شيء من قبل (لا أساس) = بنود فارغة —
+  // جهازان رصدا بندين مختلفين لنفس الطالب في نفس اللحظة: يبقى الاثنان
+  const flat = (a) => Array.isArray(a) && a.every((x) => x === null || typeof x !== 'object');
+  if (flat(local) && flat(remote) && local.length === remote.length && (base === undefined || base === null || (flat(base) && base.length === local.length))) {
+    const b = Array.isArray(base) ? base : local.map(() => null);
+    return local.map((x, i) => merge3(b[i], x, remote[i]));
   }
   return local;
 }
@@ -106,7 +110,50 @@ export function mergeClasses(base, local, remote) {
   const order = [...(Array.isArray(remote) ? remote : []), ...(Array.isArray(local) ? local : [])].map((c) => c && c.id);
   return [...new Set(order)].filter((id) => id && m[id]).map((id) => m[id]);
 }
-export const mergeDoc = (k, base, local, remote) => (k === 'classes' ? mergeClasses(base, local, remote) : merge3(base, local, remote));
+/** طلبات الاحتياط (dept:subs): {id: طلب}. أول من يقبل الطلب يأخذه — «أخذها» الموجود في الخادم لا يغلبه أي جهاز،
+ *  والإلغاء يغلب، و«اعتذر» يُجمع من الجهتين، والطلبات الجديدة من الجهتين تبقى. الطلب المحذوف (القديم) يُحذف إن لم يتغيّر في الجهة الأخرى. */
+export function mergeSubs(base, local, remote) {
+  const b = isObj(base) ? base : {}; const l = isObj(local) ? local : {}; const r = isObj(remote) ? remote : {};
+  // round: يزيد كلما اعتذر من أخذ الطلب (يرجع مفتوحًا) — «أخذها» من جولة سابقة لا يرجع بالدمج
+  const rnd = (x) => (isObj(x) && Number.isInteger(x.round) && x.round > 0 ? x.round : 0);
+  const taker = (x, round) => (isObj(x) && isObj(x.takenBy) && x.takenBy.u && (Number(x.takenBy.round) || 0) >= round ? x.takenBy : null);
+  const list = (x) => (isObj(x) && Array.isArray(x.declined) ? x.declined : []);
+  const out = {};
+  for (const id of new Set([...Object.keys(l), ...Object.keys(r)])) {
+    const li = l[id]; const ri = r[id]; const bi = b[id];
+    if (li === undefined) { if (bi !== undefined && same(ri, bi)) continue; out[id] = ri; continue; } // حُذف هنا
+    if (ri === undefined) { if (bi !== undefined && same(li, bi)) continue; out[id] = li; continue; } // حُذف هناك
+    if (!isObj(li) || !isObj(ri)) { out[id] = isObj(ri) ? ri : li; continue; }
+    const m = merge3(isObj(bi) ? bi : undefined, li, ri);
+    const x = isObj(m) ? { ...m } : { ...li };
+    const round = Math.max(rnd(li), rnd(ri));
+    if (round) x.round = round;
+    x.takenBy = taker(ri, round) || taker(li, round) || null; // الخادم أولًا: أول من قبل يبقى صاحبها
+    x.cancelled = !!(li.cancelled || ri.cancelled);
+    x.declined = [...new Set([...list(ri), ...list(li)])].slice(0, 100);
+    out[id] = x;
+  }
+  return out;
+}
+/** شعبة مشتركة (sec:): لها صاحب واحد. إن اختلف الصاحب في الجهتين يبقى صاحب الخادم (أول من أخذها) ببياناته كاملة —
+ *  إلا نقلًا أحدث من هذا الجهاز (moved.at: صاحبها أو رئيس القسم نقلها لمعلم آخر). غير ذلك: دمج ثلاثي عادي. */
+export function mergeSec(base, local, remote) {
+  const ou = (x) => (isObj(x) && isObj(x.owner) && typeof x.owner.u === 'string' ? x.owner.u : '');
+  const at = (x) => (isObj(x) && isObj(x.moved) ? Number(x.moved.at) || 0 : 0);
+  if (ou(local) && ou(remote) && ou(local) !== ou(remote) && !(at(local) > at(remote))) return remote;
+  return merge3(base, local, remote);
+}
+/** أول مزامنة لهذا الجهاز (لا أساس مشترك): قيم الحساب غير الفارغة تغلب قيم الجهاز (الافتراضية أو القديمة)،
+ *  والجهاز يكمّل فقط ما هو فارغ في الحساب — دخول من جهاز جديد أو الكمبيوتر لا يمسح اسم المعلم والسنة والمادة. */
+export function mergeFirst(local, remote) {
+  if (!isObj(local) || !isObj(remote)) return remote ?? local;
+  const empty = (v) => v === undefined || v === null || v === '';
+  const out = { ...local };
+  for (const [k, v] of Object.entries(remote)) if (!empty(v) || empty(out[k])) out[k] = v;
+  return out;
+}
+export const mergeDoc = (k, base, local, remote) => (k === 'classes' ? mergeClasses(base, local, remote) : k === 'dept:subs' ? mergeSubs(base, local, remote)
+  : k === 'settings' && base === undefined ? mergeFirst(local, remote) : k.startsWith('sec:') ? mergeSec(base, local, remote) : merge3(base, local, remote));
 
 // ---------- الجلسة ----------
 const SESSION = 'gfu-cloud';
@@ -314,6 +361,7 @@ export class CloudSync {
       if (r.status === 401) { this.authLost(); return 'auth'; }
       if (r.status === 200) {
         this.meta.docs[k] = { v: r.j.v, base: local };
+        if (local !== null && this.host.pushed) { try { await this.host.pushed(k, local); } catch { /* */ } } // ما في الخادم الآن = ما أرسلناه
         if (!same(this.host.get(k), local)) return true; // تغيّر أثناء الإرسال: يبقى dirty
         this.dirty.delete(k);
         return true;
@@ -321,9 +369,12 @@ export class CloudSync {
       if (r.status === 409) {
         let remote = null;
         try { remote = r.j.d === null ? null : await decryptDoc(this.key, k, r.j.d); } catch { remote = null; }
-        const merged = remote === null ? local : mergeDoc(k, known.base, local, remote);
+        // ما عندنا الآن (لا لقطة ما قبل الإرسال): تعديل حدث أثناء انتظار الخادم لا يُمسح بالدمج
+        const cur = this.host.keys().includes(k) ? this.host.get(k) : null;
+        const mine = cur === null ? local : cur;
+        const merged = remote === null ? mine : mergeDoc(k, known.base, mine, remote);
         this.meta.docs[k] = { v: r.j.v, base: remote };
-        if (!same(merged, local)) await this.host.apply(k, merged);
+        if (!same(merged, mine)) await this.host.apply(k, merged);
         continue;
       }
       return false;
@@ -358,7 +409,7 @@ export class CloudSync {
         const result = local === null || remote === null ? remote : mergeDoc(doc.k, known.base, local, remote);
         this.meta.docs[doc.k] = { v: doc.v, base: remote };
         if (!same(result, local)) await this.host.apply(doc.k, result, { by: doc.by || '' });
-        else if (this.host.seen) await this.host.seen(doc.k, remote, { by: doc.by || '' });
+        else if (this.host.seen) await this.host.seen(doc.k, remote, { by: doc.by || '' }); // ما عندنا يشمل الجديد: للعلم فقط (لا يُكتب فوق تعديل لم يُرسل)
         // نقارن بما عندنا الآن فعلًا (قد يغيّره التطبيق أثناء apply — مثل استلام طالب منقول) لا بنتيجة الدمج فقط
         const now = this.host.keys().includes(doc.k) ? this.host.get(doc.k) : undefined;
         if (now === undefined ? same(result, remote) : same(now, remote)) this.dirty.delete(doc.k); else this.dirty.add(doc.k);

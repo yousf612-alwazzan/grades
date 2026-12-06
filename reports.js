@@ -33,6 +33,8 @@ const dirAttr = () => (isEn() ? 'dir="ltr" lang="en"' : 'dir="rtl" lang="ar"');
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+// نص يضعه المستخدم (اسم صف/طالب) معزولًا اتجاهيًا حتى لا يعيد ترتيب الترويسة الإنجليزية («الثامن / 4»)
+const bdi = s => `<bdi>${esc(s)}</bdi>`;
 const of = m => T`<span class="max">(من ${ar(m)})</span>`;
 
 function dateText(d = new Date()) {
@@ -55,10 +57,10 @@ function headerBlock({ title, subtitle, classLabel, settings }) {
     [tr('المادة'), st.subject],
     [tr('المعلم'), st.teacher],
     [tr('العام الدراسي'), st.year],
-  ].map(([k, v]) => `<div><span class="k">${k}:</span> <span class="v">${v ? esc(ar(v)) : '<span class="blank-line"></span>'}</span></div>`).join('');
+  ].map(([k, v]) => `<div><span class="k">${k}:</span> <span class="v">${v ? bdi(ar(v)) : '<span class="blank-line"></span>'}</span></div>`).join('');
   return `<header class="r-head">
   <div class="r-org">${right}</div>
-  <div class="r-title"><h1>${esc(title)}</h1>${subtitle ? `<div class="r-sub">${esc(subtitle)}</div>` : ''}</div>
+  <div class="r-title"><h1>${title}</h1>${subtitle ? `<div class="r-sub">${subtitle}</div>` : ''}</div>
   <div class="r-info">${info}</div>
 </header>`;
 }
@@ -97,10 +99,10 @@ function summaryStrip(items) {
 }
 
 const PARTS = {
-  p1: { title: tr('الفترة الأولى'), weeks: [1, HALF] },
-  p2: { title: tr('الفترة الثانية'), weeks: [HALF + 1, WEEKS] },
-  final: { title: tr('رصد الدرجات النهائية') },
-  all: { title: tr('الكشف الشامل') },
+  p1: { get title() { return tr('الفترة الأولى'); }, weeks: [1, HALF] },
+  p2: { get title() { return tr('الفترة الثانية'); }, weeks: [HALF + 1, WEEKS] },
+  final: { get title() { return tr('رصد الدرجات النهائية'); } },
+  all: { get title() { return tr('الكشف الشامل'); } },
 };
 
 /** كشف الدرجات. p1/p2: البنود الأربعة ومجموع كل أسبوع ودرجة الفترة. final: الفترتان والبنائي والنهائي.
@@ -164,7 +166,7 @@ export function gradesReportHTML({ classLabel = '', names = [], data, settings =
     P === 'p2' ? [tr('دون النصف'), ar(lowN('p2', WEEK_MAX)), 'warn'] : P === 'p1' ? [tr('دون النصف'), ar(lowN('p1', WEEK_MAX)), 'warn'] : [tr('دون النصف في المجموع'), ar(lowN('total', TOTAL_MAX)), 'warn'],
   ]) : '';
   return `<div class="report report-grades report-${P}" ${dirAttr()}>
-${headerBlock({ title: T`كشف درجات الصف ${classLabel}`.trim(), subtitle: sub, classLabel, settings })}
+${headerBlock({ title: T`كشف درجات الصف ${bdi(classLabel)}`.trim(), subtitle: esc(sub), classLabel, settings })}
 ${strip}
 <table class="r-table"><thead>${head}</thead><tbody>${rows.join('')}</tbody></table>
 ${note}
@@ -180,7 +182,7 @@ export function attendanceReportHTML({ classLabel = '', names = [], data, settin
   const sum = attendanceSummary(data, n);
   const ws = weeksShown(data, n);
   const live = ws.map((w) => weekStarted(data, w, n));
-  const head = T`<tr><th class="col-m">م</th><th class="col-name">اسم الطالب</th>${ws.map(w => weekHead(w, data, live[w - 1] ? '' : ' data-future="1"')).join('')}<th>عدد أسابيع الغياب</th><th>نسبة الحضور</th></tr>`;
+  const head = T`<tr><th class="col-m">م</th><th class="col-name">اسم الطالب</th>${ws.map(w => weekHead(w, data, live[w - 1] ? '' : ' data-future="1"', true)).join('')}<th>عدد أسابيع الغياب</th><th>نسبة الحضور</th></tr>`;
   const perWeek = ws.map(() => 0);
   const rows = [];
   for (let i = 0; i < n; i++) {
@@ -209,7 +211,7 @@ export function attendanceReportHTML({ classLabel = '', names = [], data, settin
     [tr('غابوا أسبوعين أو أكثر'), ar(many), 'warn'],
   ]) : '';
   return T`<div class="report report-attendance" ${dirAttr()}>
-${headerBlock({ title: tr('كشف الحضور والغياب'), subtitle: classLabel ? T`الصف ${classLabel}` : '', classLabel, settings })}
+${headerBlock({ title: esc(tr('كشف الحضور والغياب')), subtitle: classLabel ? T`الصف ${bdi(classLabel)}` : '', classLabel, settings })}
 ${strip}
 <table class="r-table"><thead>${head}</thead><tbody>${rows.join('')}</tbody></table>
 <p class="r-legend">«${PRESENT}» = حاضر · «${ABS}» = غائب · خانة فارغة = لم يُرصد الأسبوع بعد · <span class="lg-low">ملوّن</span> = غاب أسبوعين أو أكثر</p>
@@ -246,7 +248,7 @@ export function studentReportHTML({ classLabel = '', names = [], data, settings 
     ? `<ul class="r-notes">${notes.map(x => `<li><span class="note-d">${dateText(new Date(x.t))}</span> ${esc(x.text)}</li>`).join('')}</ul>`
     : tr('<p class="muted">لا توجد ملاحظات.</p>');
   return T`<div class="report report-student" ${dirAttr()}>
-${headerBlock({ title: tr('تقرير متابعة طالب'), subtitle: T`الطالب: ${names[idx] ?? ''}`, classLabel, settings })}
+${headerBlock({ title: esc(tr('تقرير متابعة طالب')), subtitle: T`الطالب: ${bdi(names[idx] ?? '')}`, classLabel, settings })}
 <div class="st-grid">
 <section class="st-weeks"><h2>درجات الأسابيع</h2>
 <table class="r-table"><thead><tr><th>الأسبوع</th><th>التاريخ</th><th>الدرس</th>${crit}<th>المجموع ${of(WEEK_MAX)}</th></tr></thead><tbody>${wrows.join('')}</tbody></table>${extraShown ? `<p class="r-legend">* ${tr('أسبوع إضافي — لا يدخل في المجموع')}</p>` : ''}</section>
@@ -287,7 +289,7 @@ export function deptReportHTML({ sections = [], settings = {}, date } = {}) {
     [tr('شعب رصدها أقل من 30%'), ar(sections.filter((x) => x.pr < 30).length), 'warn'],
   ]);
   return T`<div class="report report-dept" ${dirAttr()}>
-${headerBlock({ title: tr('تقرير القسم'), subtitle: tr('متابعة الرصد في كل الشعب'), classLabel: '', settings })}
+${headerBlock({ title: esc(tr('تقرير القسم')), subtitle: esc(tr('متابعة الرصد في كل الشعب')), classLabel: '', settings })}
 ${strip}
 <table class="r-table"><thead><tr><th class="col-m">م</th><th>الشعبة</th><th>المعلم</th><th>الطلاب</th><th>الأسابيع المرصودة</th><th>نسبة الرصد</th><th>متوسط الفترة الأولى ${of(WEEK_MAX)}</th><th>متوسط الفترة الثانية ${of(WEEK_MAX)}</th><th>متوسط المجموع ${of(TOTAL_MAX)}</th><th>دون النصف (الفترة الأولى)</th><th>مرات الغياب</th></tr></thead><tbody>${rows.join('')}</tbody></table>
 <p class="r-legend"><span class="lg-low">ملوّن</span> = يحتاج متابعة (رصد أقل من 30% أو طلاب دون النصف)</p>
@@ -300,7 +302,7 @@ ${footerBlock(date)}
 export function certificateHTML({ classLabel = '', name = '', reason = '', settings = {}, date } = {}) {
   const st = settings || {};
   const org = [tr('دولة الكويت'), tr('وزارة التربية'), st.school ? String(st.school) : ''].filter(Boolean).map((x) => esc(x)).join(' — ');
-  const cls = [classLabel ? T`الصف ${esc(classLabel)}` : '', st.subject ? T`مادة ${esc(st.subject)}` : ''].filter(Boolean).join(' — ');
+  const cls = [classLabel ? T`الصف ${bdi(classLabel)}` : '', st.subject ? T`مادة ${esc(st.subject)}` : ''].filter(Boolean).join(' — ');
   return T`<div class="report report-cert" ${dirAttr()}><div class="cert-frame">
   <div class="cert-org">${org}</div>
   <div class="cert-badge" aria-hidden="true">🏆</div>
@@ -388,6 +390,14 @@ export const REPORT_CSS = `
 .report .col-m { width: 7mm; }
 .report .col-name { min-width: 46mm; }
 .report.report-all .col-name, .report.report-p1 .col-name, .report.report-p2 .col-name { min-width: 36mm; }
+/* أعمدة كثيرة (تفصيل الفترة، الحضور بـ١٣–١٥ أسبوعًا): تخطيط ثابت بعرض الصفحة بدل الاعتماد على تصغير المتصفح */
+.report.report-p1 .r-table, .report.report-p2 .r-table, .report.report-attendance .r-table { table-layout: fixed; width: 100%; }
+.report.report-p1 .col-name, .report.report-p2 .col-name, .report.report-attendance .col-name { width: 34mm; min-width: 0; }
+.report.report-p1 .col-m, .report.report-p2 .col-m, .report.report-attendance .col-m { width: 7mm; }
+.report.report-p1 .r-table th, .report.report-p2 .r-table th, .report.report-attendance .r-table th { overflow-wrap: anywhere; padding-inline: 0.3mm; font-size: 7.5pt; }
+.report.report-p1 .r-table td, .report.report-p2 .r-table td, .report.report-attendance .r-table td { padding-inline: 0.3mm; overflow-wrap: anywhere; }
+.report.report-attendance .r-table td.att { min-width: 0; }
+.report.report-p1 .r-table th .max, .report.report-p2 .r-table th .max { white-space: normal; }
 .report.report-all .r-table th { font-size: 8pt; }
 .report th.r-wk .wk-n { display: block; }
 .report th.r-wk .wk-d { display: block; font-weight: 400; font-size: 7.5pt; white-space: nowrap; }

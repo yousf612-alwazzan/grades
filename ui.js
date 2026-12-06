@@ -105,7 +105,7 @@ export function icon(name, cls = '') {
 export function toast(msg, opts = {}) {
   const host = document.getElementById('toasts');
   const el = document.createElement('div');
-  el.className = 'toast' + (opts.err ? ' err' : '');
+  el.className = 'toast' + (opts.err ? ' err' : opts.warn ? ' warn' : '');
   el.innerHTML = `<span>${esc(tr(msg))}</span>`;
   let timer;
   const close = () => {
@@ -133,13 +133,13 @@ export function toast(msg, opts = {}) {
 // ===== النوافذ (bottom sheets) =====
 const stack = [];
 
-export function openSheet(html, { wide = false, onClose, label = '' } = {}) {
+export function openSheet(html, { wide = false, onClose, label = '', modal = false } = {}) {
   const root = document.getElementById('overlay-root');
   const bd = document.createElement('div');
   bd.className = 'backdrop';
-  bd.innerHTML = T`<div class="sheet ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(label)}">${html}<button type="button" class="sheet-x" aria-label="إغلاق">${icon('x')}</button></div>`;
+  bd.innerHTML = T`<div class="sheet ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(label)}">${html}${modal ? '' : T`<button type="button" class="sheet-x" aria-label="إغلاق">${icon('x')}</button>`}</div>`;
   const sheet = bd.firstElementChild;
-  const entry = { bd, sheet, onClose };
+  const entry = { bd, sheet, onClose, modal };
   const prevFocus = document.activeElement;
   entry.close = () => {
     const i = stack.indexOf(entry);
@@ -151,9 +151,9 @@ export function openSheet(html, { wide = false, onClose, label = '' } = {}) {
   };
   const openedAt = Date.now();
   // ضغطة على الخلفية تغلق النافذة — إلا في أول لحظة (النافذة ما زالت تصعد؛ ضغطة مزدوجة لا تغلقها بالخطأ)
-  bd.addEventListener('click', (e) => { if (e.target === bd && Date.now() - openedAt > 350) entry.close(); });
-  sheet.querySelector(':scope > .sheet-x').addEventListener('click', () => entry.close());
-  sheet.addEventListener('keydown', (e) => { if (e.key === 'Escape') entry.close(); });
+  bd.addEventListener('click', (e) => { if (!modal && e.target === bd && Date.now() - openedAt > 350) entry.close(); });
+  if (!modal) sheet.querySelector(':scope > .sheet-x').addEventListener('click', () => entry.close());
+  sheet.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal) entry.close(); });
   root.appendChild(bd);
   stack.push(entry);
   const f = sheet.querySelector('[autofocus]') || sheet.querySelector('button, input, select, textarea');
@@ -164,6 +164,7 @@ export function openSheet(html, { wide = false, onClose, label = '' } = {}) {
 export function closeTopSheet() {
   const top = stack[stack.length - 1];
   if (!top) return false;
+  if (top.modal) return true;
   top.close();
   return true;
 }

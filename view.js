@@ -28,6 +28,7 @@ setTimeout(() => { try { if (sessionStorage.getItem('gfu-cloud-ended')) { sessio
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const bdi = (s) => `<bdi>${esc(s)}</bdi>`; // نص المستخدم معزول اتجاهيًا (يمنع إعادة ترتيب «الثامن / 4» في الإنجليزية)
 paintMoved();
 const ar = (n) => toArabicDigits(n);
 // التاريخ: ISO (YYYY-MM-DD) يُعرض بصيغة عربية مقروءة، وغير ذلك كما هو بأرقام عربية
@@ -564,7 +565,7 @@ function applyPatch(m) {
 // ---------- العرض ----------
 function renderHeader() {
   if (!hello) { $('class-info').hidden = true; return; }
-  $('class-label').textContent = hello.classLabel ? T`الصف ${hello.classLabel}` : tr('الصف');
+  $('class-label').innerHTML = hello.classLabel ? T`الصف ${bdi(hello.classLabel)}` : esc(tr('الصف'));
   $('class-meta').textContent = [hello.teacher, hello.subject].filter(Boolean).join(' · ');
   // وضع الإدارة: الصفحة نفسها تعرض اسم الصف والمعلم — لا نكرره في الشريط العلوي
   $('class-info').hidden = ui.screen === 'pair' || ui.screen === 'manage' || !hello.classLabel;
@@ -1035,7 +1036,7 @@ function renderToolbar() {
     sub = [ui.week > WEEKS ? T`<span class="tb-chip extra">أسبوع إضافي — لا يدخل في المجموع</span>` : '', meta.date ? `<span class="tb-chip">${I.calendar}<span data-meta="date">${esc(fmtDate(meta.date))}</span></span>` : '', meta.lesson ? `<span class="tb-lesson" data-meta="lesson">${esc(meta.lesson)}</span>` : ''].filter(Boolean).join('') || tr('<span class="muted">لم يُحدَّد التاريخ أو الدرس بعد</span>');
   } else { title = tr('الدرجات النهائية'); sub = T`التقويم البنائي من ${ar(FORM_MAX)} + المشاريع والاختبار العملي = ${ar(TOTAL_MAX)}`; }
   const sorts = [['num', tr('الترتيب')], ['name', tr('الاسم')], ['total', tr('المجموع')]];
-  const editBtn = canEdit() ? `<button type="button" class="btn ${ui.editing ? 'primary' : ''} edit-toggle" data-edit-toggle aria-pressed="${ui.editing}">${ui.editing ? I.check + ' إنهاء الرصد' : I.edit + ' وضع الرصد'}</button>` : '';
+  const editBtn = canEdit() ? `<button type="button" class="btn ${ui.editing ? 'primary' : ''} edit-toggle" data-edit-toggle aria-pressed="${ui.editing}">${ui.editing ? I.check + ' ' + esc(tr('إنهاء الرصد')) : I.edit + ' ' + esc(tr('وضع الرصد'))}</button>` : '';
   const bulk = ui.editing && canEdit() && ui.view === 'week' && ui.sel.size ? T`<div class="bulk-bar" role="toolbar" aria-label="إجراءات للمحددين">
       <strong>${ar(ui.sel.size)} محدد</strong>
       <button type="button" class="ed-btn" data-bulk="full">كامل</button>
@@ -1048,7 +1049,7 @@ function renderToolbar() {
     </div>` : '';
   const po = ui.popts || {};
   const optBtn = (key, on, txt) => `<button type="button" class="ed-btn opt-btn ${on ? 'on' : ''}" data-popt="${key}" aria-pressed="${on}">${txt}</button>`;
-  const opts = presenting ? T`<div class="present-opts" role="group" aria-label="ما يظهر للطلاب">${optBtn('liveShowStars', po.stars, I.star + ' النجوم')}${optBtn('liveShowIssues', po.issues, tr('<b class="ex">!</b> التنبيهات'))}${optBtn('hide', po.hide, tr('إخفاء الأسماء'))}</div>` : '';
+  const opts = presenting ? T`<div class="present-opts" role="group" aria-label="ما يظهر للطلاب">${optBtn('liveShowStars', po.stars, I.star + ' ' + esc(tr('النجوم')))}${optBtn('liveShowIssues', po.issues, tr('<b class="ex">!</b> التنبيهات'))}${optBtn('hide', po.hide, tr('إخفاء الأسماء'))}</div>` : '';
   $('toolbar').innerHTML = T`
     <div class="tb-title"><h1>${title}</h1><div class="tb-sub">${sub}</div></div>
     <span class="pending-ind" id="pending-ind" hidden></span>${opts}${editBtn}${bulk}
@@ -1180,7 +1181,7 @@ function studentDetail(i, big = false) {
       <div class="detail-head">
         <span class="avatar" aria-hidden="true">${ar(i + 1)}</span>
         <div><h2 id="drawer-title">${esc(model.names[i]) || tr('طالب')}</h2>
-        <span class="muted">${esc(hello?.classLabel ? 'الصف ' + hello.classLabel : '')}${hello?.subject ? ' · ' + esc(hello.subject) : ''}</span></div>
+        <span class="muted">${hello?.classLabel ? T`الصف ${bdi(hello.classLabel)}` : ''}${hello?.subject ? ' · ' + esc(hello.subject) : ''}</span></div>
       </div>
       <div class="total-banner ${total == null ? 'pending' : 'done'}" data-k="tt">
         <span>المجموع النهائي</span>

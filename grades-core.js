@@ -86,8 +86,17 @@ export function setItem(data, week, idx, item, value) {
   if (isNum(value) && value !== 0 && w.abs && w.abs[idx]) {
     delete w.abs[idx];
     if (!Object.keys(w.abs).length) delete w.abs;
+    dropAbsPrev(w, idx); // درجة جديدة بعد الغياب: لا رجوع للدرجات القديمة
   }
   data.t = Date.now();
+}
+
+// absPrev: {"<idx>": [..٤ بنود]} درجات الطالب قبل تسجيله غائبًا — تعود إذا أُلغي الغياب والبنود ما زالت أصفار الغياب.
+// داخلي فقط: لا يقرؤه الكشف ولا التقارير ولا العرض (يقرؤون s/abs/star بأسمائها).
+function dropAbsPrev(w, idx) {
+  if (!w.absPrev) return;
+  delete w.absPrev[idx];
+  if (!Object.keys(w.absPrev).length) delete w.absPrev;
 }
 
 // ---------- الغياب ----------
@@ -103,15 +112,26 @@ export function setAbsent(data, week, idx, on) {
   const prev = getItems(data, week, idx);
   const w = ensureWeek(data, week);
   if (on) {
+    // نحفظ درجاته قبل الغياب (مرة واحدة) لتعود لو أُلغي الغياب
+    if (!(w.abs && w.abs[idx] === true)) {
+      dropAbsPrev(w, idx);
+      if (prev.some(v => v !== null)) (w.absPrev ||= {})[idx] = prev.slice();
+    }
     w.abs ||= {};
     w.abs[idx] = true;
     w.s[idx] = Array(ITEMS).fill(0);
   } else {
+    const was = w.abs && w.abs[idx] === true;
     if (w.abs) {
       delete w.abs[idx];
       if (!Object.keys(w.abs).length) delete w.abs;
     }
-    if (prev.every(v => v === 0)) delete w.s[idx];
+    const stash = was && w.absPrev && Array.isArray(w.absPrev[idx]) ? w.absPrev[idx] : null;
+    dropAbsPrev(w, idx);
+    if (prev.every(v => v === 0)) {
+      if (stash && stash.some(v => isNum(v))) w.s[idx] = Array.from({ length: ITEMS }, (_, k) => (isNum(stash[k]) ? stash[k] : null));
+      else delete w.s[idx];
+    }
   }
   data.t = Date.now();
   return prev;
@@ -508,6 +528,9 @@ export function remapData(data, from) {
     const abs = {};
     from.forEach((old, i) => { if (old != null && w?.abs?.[old] === true) abs[i] = true; });
     if (Object.keys(abs).length) out.weeks[wk].abs = abs;
+    const absPrev = {};
+    from.forEach((old, i) => { if (old != null && abs[i] && Array.isArray(w?.absPrev?.[old])) absPrev[i] = w.absPrev[old].slice(); });
+    if (Object.keys(absPrev).length) out.weeks[wk].absPrev = absPrev;
     const star = {};
     from.forEach((old, i) => { if (old != null && w?.star?.[old] === true) star[i] = true; });
     if (Object.keys(star).length) out.weeks[wk].star = star;

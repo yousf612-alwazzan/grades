@@ -57,7 +57,12 @@ function sharingCall(method, text) {
 let backHandler = null;
 let lastFileInput = null;
 
+// عنوان التبويب الأصلي يُلتقط مرة واحدة عند التحميل: طباعة كشفين متتاليين لا تُبقي عنوان كشف سابق
+const APP_TITLE = typeof document !== 'undefined' ? document.title : '';
+let titleTimer = 0;
+
 export const platform = {
+  get appTitle() { return APP_TITLE; },
   isNative, isIOS, isAndroid, isPhone, isStandalone,
   plugin: (name) => P(name),
 
@@ -154,8 +159,8 @@ export const platform = {
       try { bridge.printPage(name); return 'native'; } catch { /* نجرب طباعة المتصفح */ }
     }
     if (typeof window.print !== 'function') return 'unsupported';
-    const old = document.title;
-    try { document.title = name; window.print(); } finally { setTimeout(() => { document.title = old; }, 1000); }
+    clearTimeout(titleTimer);
+    try { document.title = name; window.print(); } finally { titleTimer = setTimeout(() => { document.title = APP_TITLE; }, 1000); }
     return 'web';
   },
 

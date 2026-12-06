@@ -170,6 +170,16 @@ export function sanitizeClassData(raw) {
     out.weeks[String(n)] = { date: typeof w.date === 'string' ? w.date : '', lesson: typeof w.lesson === 'string' ? w.lesson : '', s };
     const abs = sanitizeAbs(w.abs);
     if (abs) out.weeks[String(n)].abs = abs;
+    // درجات ما قبل الغياب (لاسترجاعها عند إلغاء الغياب) — فقط لمن هو غائب فعلًا
+    if (abs && w.absPrev && typeof w.absPrev === 'object' && !Array.isArray(w.absPrev)) {
+      const ap = {};
+      for (const [idx, arr] of Object.entries(w.absPrev)) {
+        if (!abs[idx] || !Array.isArray(arr)) continue;
+        const v = Array.from({ length: ITEMS }, (_, i) => sanitizeScore(arr[i], ITEM_MAX));
+        if (v.some((x) => x != null)) ap[idx] = v;
+      }
+      if (Object.keys(ap).length) out.weeks[String(n)].absPrev = ap;
+    }
     const star = sanitizeAbs(w.star); // نفس الشكل: {idx: true}
     if (star) out.weeks[String(n)].star = star;
   }
@@ -248,7 +258,8 @@ export function parseBackup(textOrObj) {
     used.add(id);
     const names = (Array.isArray(c.names) ? c.names : Array.isArray(c.students) ? c.students : [])
       .map(n => (typeof n === 'string' ? n : n && typeof n.name === 'string' ? n.name : '')).map(n => n.trim());
-    return { id, label: String(c.label ?? c.name ?? c.title ?? '').trim() || T`صف ${i + 1}`, names, srcId: c.id };
+    // solo: صف خاص غير مربوط بالشعبة المشتركة (اسمه مثل شعبة يملكها معلم آخر) — يبقى خاصًا بعد الاسترجاع
+    return { id, label: String(c.label ?? c.name ?? c.title ?? '').trim() || T`صف ${i + 1}`, names, srcId: c.id, ...(c.solo === true ? { solo: true } : {}) };
   });
   const data = {};
   for (const c of classes) {

@@ -462,8 +462,11 @@ body.no-tabbar .toasts { bottom: calc(var(--safe-b) + var(--s4)); }
 .week-btn b { font-size: 17px; font-weight: 800; }
 .week-btn small { font-size: 12.5px; font-weight: 700; color: var(--muted); }
 .icon-btn:disabled { opacity: .35; }
-.action-row { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1fr; gap: var(--s2); }
-.action-row .btn { padding: 0 8px; font-size: 14.5px; }
+.action-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--s2); }
+.action-row .btn { padding: 0 6px; gap: 4px; font-size: 14.5px; min-width: 0; white-space: normal; line-height: 1.15; text-align: center; }
+.action-row .btn svg { flex-shrink: 0; }
+/* زر نصه طويل (خصوصًا بالإنجليزية): يلتف بدل أن يتجاوز عرض الشاشة */
+.btn.wrap-txt { white-space: normal; max-width: 100%; height: auto; padding-block: 8px; line-height: 1.3; text-align: center; }
 .meta-line { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: none; padding: 2px 4px; font-weight: 700; font-size: 14px; color: var(--text); text-align: start; min-height: 36px; }
 .meta-line.muted { color: var(--muted); }
 .meta-line svg.i { width: 18px; height: 18px; color: var(--primary); }
@@ -1291,7 +1294,8 @@ b, strong, h1, h2, h3, .btn, .tab { font-weight: 700; }
 .cl-tabs { display: flex; margin-bottom: 4px; }
 .cl-tabs button { flex: 1; }
 .cl-remember { padding-inline: 0; border: 0; }
-.field-error { color: var(--error); font-weight: 600; margin: 0; }
+.field-error, .sheet p.field-error, .sheet .field-error { color: var(--error); font-weight: 600; margin: 0; }
+.sheet:has(> .sheet-x) h2 { padding-inline-end: 48px; }
 
 /* رمز الكمبيوتر: ٨ خانات ثابتة */
 .otp { position: relative; display: block; margin: 8px 0 4px; cursor: text; }
@@ -1621,7 +1625,7 @@ body.cloud-on .appbar [data-save-state] { display: none; }
 @keyframes rpPop { 0% { transform: scale(.86); opacity: .4; } 100% { transform: none; opacity: 1; } }
 @keyframes rpGlow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, #f5b301 70%, transparent); } 100% { box-shadow: 0 0 0 18px transparent; } }
 /* العجلة: إطار ثابت (rp-rim) + قرص يدور (rp-disc svg) + محور ومؤشر ثابتان. ألوان الشرائح ثابتة في الوضعين ونصها أبيض (تباين ≥ ٤٫٥) */
-.rp-wheel { --rim: #1f2a3d; position: relative; width: min(320px, 80vw, 44vh); aspect-ratio: 1; margin: 14px auto 6px; cursor: pointer; }
+.rp-wheel { --rim: #1f2a3d; position: relative; width: min(320px, 80vw, 44vh, max(170px, calc(100dvh - 430px))); aspect-ratio: 1; margin: 14px auto 6px; cursor: pointer; }
 .rp-rim { position: absolute; inset: 0; width: 100%; height: 100%; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, .28)); }
 .rim { fill: var(--rim); stroke: color-mix(in srgb, #fff 22%, var(--rim)); stroke-width: 1; }
 .bulb { fill: #ffd76a; }
@@ -1669,3 +1673,68 @@ body.cloud-on .appbar [data-save-state] { display: none; }
 .lesson-end .le-count { color: var(--warning); font-weight: 700; }
 .lesson-end .actions { justify-content: center; }
 .lesson-end .actions .btn { min-height: 48px; }
+
+/* ===== «حصصي» اليوم/بكرة والاحتياط (الرئيسية) ===== */
+.my-day { display: grid; gap: var(--s3); }
+.sd-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); flex-wrap: wrap; }
+.sd-title { display: inline-flex; align-items: center; gap: 6px; font-size: 17px; font-weight: 800; }
+.sd-title svg.i { color: var(--primary); }
+.seg.sd-seg button { min-height: var(--touch); }
+.sd-list { display: grid; gap: 6px; }
+.sd-row { display: flex; align-items: center; gap: var(--s3); min-height: var(--touch); padding: 6px 10px; border-radius: var(--r-chip); background: var(--chip); }
+.sd-row strong { display: block; font-size: 15.5px; line-height: 1.35; }
+.sd-row small { display: block; color: var(--muted); font-size: 13px; }
+.sd-row small b { font-weight: 800; }
+.sd-time { min-inline-size: 48px; font-weight: 800; color: var(--primary); font-size: 14px; }
+.sd-row.done { opacity: .6; }
+.sd-row.meet strong { color: var(--muted); }
+.sd-row.cover { background: var(--warning-soft); border-inline-start: 4px solid var(--warning); }
+.sd-row.cover .sd-time, .sd-row.cover small b { color: var(--warning); }
+.sd-row.covered small b { color: var(--success); }
+.sd-row.pending small b { color: var(--warning); }
+.sd-empty { margin: 0; padding: 4px 2px; }
+.sd-sub-title { font-size: 13.5px; font-weight: 800; color: var(--muted); margin-top: 2px; }
+.my-day .sub-alert { margin: 0; padding: var(--s3); }
+.sub-btns { gap: var(--s2); margin-top: 6px; }
+.btn.sub-btn { min-height: var(--touch); }
+.sd-mine { display: grid; gap: 6px; }
+.sd-req { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--r-chip); border: 1px solid var(--border); }
+.sd-req.urgent { border-color: color-mix(in srgb, var(--error) 40%, var(--border)); }
+.sd-req strong { display: block; font-size: 14.5px; line-height: 1.4; }
+.sd-st { display: inline-block; margin-top: 2px; font-size: 13px; font-weight: 800; border-radius: 99px; padding: 1px 10px; background: var(--chip); color: var(--muted); }
+.sd-st.ok { background: var(--success-soft); color: var(--success); }
+.sd-st.wait { background: var(--warning-soft); color: var(--warning); }
+.sd-st.no { background: var(--error-soft); color: var(--error); }
+.sd-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.btn.sd-btn { flex: 1 1 160px; min-height: var(--touch); }
+.btn.sd-urgent { color: var(--error); background: var(--error-soft); border-color: color-mix(in srgb, var(--error) 35%, var(--border)); }
+.sb-list { max-height: 40vh; overflow: auto; }
+.sb-row { cursor: pointer; }
+.sb-row small { display: block; color: var(--muted); font-size: 13px; }
+/* رئيس القسم: تبويب «الاحتياط» */
+.dept-dotn.urgent { background: var(--error); }
+.dept-subreq small { display: block; color: var(--muted); font-size: 13px; }
+.dept-subreq.hot { background: var(--error-soft); }
+.dept-subreq.hot .dsr-what { color: var(--error); font-weight: 800; }
+.dept-subreq.off strong { color: var(--muted); text-decoration: line-through; }
+.dept-subreq.warm { background: var(--warning-soft); }
+.dept-subreq.warm .dsr-what { color: var(--warning); font-weight: 800; }
+.alert .sub-clash { color: var(--error); font-weight: 700; }
+/* سبب أو اسم طويل بلا مسافات: يلتف داخل البطاقة/الجرس/تبويب القسم بدل ما يمد الصفحة عرضيًا */
+.sub-alert, .sub-alert .grow, .sd-req, .sd-req .grow, .sd-row .grow, .dept-subreq .grow, .sb-covers .grow { min-width: 0; }
+.sub-alert .grow, .sub-alert strong, .sub-alert p, .sd-req strong, .sd-row strong, .sd-row small, .dept-subreq strong, .dept-subreq small, .sb-covers p { overflow-wrap: anywhere; }
+.sd-st { max-width: 100%; overflow-wrap: anywhere; }
+.my-day { min-width: 0; max-width: 100%; }
+.sd-req.cover { border-color: color-mix(in srgb, var(--warning) 40%, var(--border)); }
+.sb-covers { margin: 0 0 var(--s3); padding: var(--s3); }
+.sb-covers p { margin: 2px 0 0; }
+/* رسائل الاحتياط: الاسم الطويل يلتف، ورسالة «محفوظ — بيوصل…» بلون التنبيه */
+.toast { max-width: min(520px, calc(100vw - 32px)); width: fit-content; box-sizing: border-box; }
+.toasts { grid-template-columns: minmax(0, 1fr); }
+.toast span { min-width: 0; overflow-wrap: anywhere; }
+.toast.warn { background: #b54708; color: #fff; }
+:root[data-theme="dark"] .toast.warn { background: #ffb86b; color: #10141c; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .toast.warn { background: #ffb86b; color: #10141c; } }
+
+/* أزرار طويلة (الإنجليزية على الجوال): تلتف بدل أن تنقص أو تدفع الصفحة جانبيًا */
+.btn.block { max-width: 100%; box-sizing: border-box; white-space: normal; height: auto; min-height: 48px; text-align: center; line-height: 1.35; padding-block: 8px; }
