@@ -1555,4 +1555,5 @@ export default {
   "منصة الأوائل على شاشة العرض: أعلى ٣ طلاب بالنجوم 🥇🥈🥉": "Top-3 podium on the display screen by stars 🥇🥈🥉",
   "تحدي الشعب: ترتيب الشعب بالنجوم لكل طالب، وشهادة تقدير للطالب تنطبع بإطار ذهبي": "Class challenge: classes ranked by stars per student, plus a printable certificate with a gold frame",
   "رابط جديد قصير للتطبيق: mtaba.pages.dev — ادخل فيه بحسابك وترجع درجاتك": "New short link for the app: mtaba.pages.dev — sign in there and your grades come back",
+  "إصلاح فتح شاشة العرض على الرابط الجديد بدون إنترنت": "Fix opening the display screen offline on the new link",
 };
