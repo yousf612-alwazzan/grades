@@ -12,7 +12,7 @@ import {
   WEEKS, ALL_WEEKS, isExtraWeek, ITEMS, MAX_STUDENTS, parseScore, fmt, emptyClassData, getItems, setItem, getFin, setFin,
   getWeekMeta, setWeekMeta, weekTotal, periodScore, formative, finalTotal, studentSummary,
   studentComplete, weekRemaining, weekComplete, finalsRemaining, firstIncompleteWeek, progress,
-  studentCardText, cleanNames, arCompare, remapData, nameKey,
+  studentCardText, cleanNames, arCompare, remapData, nameKey, topStars,
   isAbsent, setAbsent, absenceCount, getNotes, addNote, deleteNote,
   isStar, setStar, starCount, weekIssues, clearWeekIssues,
 } from './grades-core.js';
@@ -253,6 +253,7 @@ const shareHost = {
       const id = uid();
       S.classes.push({ id, label: sh.label || sectionLabel(...k.slice(4).split('-')), names: sh.names.slice() });
       S.grades[id] = localStore.sanitizeClassData(sh.data);
+      sortClass(S.classes[S.classes.length - 1]);
       await localStore.saveClasses(S.classes); await localStore.saveGrades(id, S.grades[id]); cloudTouch('classes'); cloudTouch('g:' + id);
       toast(T`استلمت «${sh.label}» من ${(sh.moved.from && (sh.moved.from.name || sh.moved.from.u)) || ''} ✓`, { ms: 6000 });
       if (S.pend && S.pend[k]) { delete S.pend[k]; savePend(); }
@@ -857,6 +858,14 @@ function sortClass(c) {
   if (S.ui.selected && S.ui.selected.id === c.id) S.ui.selected = null;
   return true;
 }
+// كأس 🏆 عند اسم الأكثر نجومًا (تحدي بين الطلاب). يُحسب مرة لكل تغيير في بيانات الصف
+const topCache = new WeakMap();
+function isTopStar(d, n, i) {
+  let h = topCache.get(d);
+  if (!h || h.t !== d.t || h.n !== n) { h = { t: d.t, n, s: topStars(d, n) }; topCache.set(d, h); }
+  return h.s.has(i);
+}
+const cupHTML = () => T`<span class="name-cup" title="الأكثر نجومًا" role="img" aria-label="الأكثر نجومًا">🏆</span>`;
 function studentHasGrades(data, idx) {
   for (let w = 1; w <= ALL_WEEKS; w++) if (getItems(data, w, idx).some((v) => v != null)) return true;
   return getFin(data, idx).some((v) => v != null);
@@ -2014,6 +2023,7 @@ function weekTab(c, d, w) {
         <button type="button" class="btn success" data-act="fill" data-k="all">${icon('check')} الكل ${ar(CONFIG.itemMax)}</button>
         <button type="button" class="btn ${f !== 'all' ? 'primary' : ''}" data-act="filter-sheet" aria-pressed="${f !== 'all'}">${icon('filter')} فلتر</button>
         <button type="button" class="btn" data-act="week-tools">${icon('edit')} أدوات</button>
+        <button type="button" class="btn" data-act="random-pick">${icon('shuffle')} عشوائي</button>
       </div>
       ${S.ui.undo && S.ui.undo.classId === c.id && S.ui.undo.week === w ? T`<button type="button" class="btn danger-ghost block" data-act="undo-bulk">${icon('undo')} تراجع عن «${S.ui.undo.label}»</button>` : ''}
       ${metaLine}
@@ -2029,6 +2039,10 @@ function weekTab(c, d, w) {
   const side = T`
     ${weekDateCard(c, d, route().p || { tab: w })}
     ${S.ui.sideHidden ? '' : `<div id="fbar" class="side-card fbar fbar-side">${filterBar(c, d, w)}</div>`}
+    <div class="side-card">
+      <button type="button" class="btn sm block primary" data-act="random-pick">${icon('shuffle')} اختيار عشوائي</button>
+      <p class="hint" style="margin:6px 0 0">طالب عشوائي يجاوب، ثم تعطيه درجة المشاركة</p>
+    </div>
     <div class="side-card">
       <div class="side-title">تعبئة سريعة <span class="hint">الخانات الفارغة فقط</span></div>
       <div class="fill-tools">
@@ -2066,7 +2080,7 @@ function stuRow(c, d, w, i) {
   const star = isStar(d, w, i);
   return T`<div class="srow ${done ? 'complete' : ''} ${absent ? 'absent' : ''}" data-stu="${i}">
     <span class="srow-num num">${ar(i + 1)}</span>
-    <button type="button" class="srow-name" data-act="open-student" data-idx="${i}">${issues ? T`<span class="issue-mark" title="تنبيه هذا الأسبوع" aria-label="تنبيه">!</span>` : ''}${esc(c.names[i])}${star ? T`<span class="name-star" title="نجمة تميّز">${icon('star')}</span>` : ''}</button>
+    <button type="button" class="srow-name" data-act="open-student" data-idx="${i}">${issues ? T`<span class="issue-mark" title="تنبيه هذا الأسبوع" aria-label="تنبيه">!</span>` : ''}${esc(c.names[i])}${star ? T`<span class="name-star" title="نجمة تميّز">${icon('star')}</span>` : ''}${isTopStar(d, c.names.length, i) ? cupHTML() : ''}</button>
     <span class="srow-total num ${t === CONFIG.itemMax * ITEMS ? 'full' : ''} ${absent ? 'abs' : ''}" data-total>${t == null ? '' : fmt(t)}</span>
     <div class="boxes" data-inputs>${absent ? absentPill() : rowBoxes(w, i, getItems(d, w, i), c.names[i])}</div>
     <span class="srow-act" data-rowact>${absent ? T`<span class="srow-done abs" aria-label="غائب">${icon('xCircle')}</span>` : rowAct(done, i)}</span>
@@ -2179,7 +2193,7 @@ function weekGrid(c, d, w, idxs) {
     const t = weekTotal(d, w, i);
     return T`<tr data-stu="${i}" class="${studentComplete(d, w, i) ? 'complete' : ''}">
       <td class="num">${ar(i + 1)}</td>
-      <td class="name"><button type="button" class="stu-name" data-act="open-student" data-idx="${i}">${esc(c.names[i])}${isStar(d, w, i) ? T`<span class="name-star" title="نجمة تميّز">${icon('star')}</span>` : ''}</button></td>
+      <td class="name"><button type="button" class="stu-name" data-act="open-student" data-idx="${i}">${esc(c.names[i])}${isStar(d, w, i) ? T`<span class="name-star" title="نجمة تميّز">${icon('star')}</span>` : ''}${isTopStar(d, c.names.length, i) ? cupHTML() : ''}</button></td>
       ${CRIT.map((cr, k) => `<td><input class="score-input" inputmode="decimal" autocomplete="off" data-score="item" data-idx="${i}" data-k="${k}" value="${vals[k] == null ? '' : ar(vals[k])}" placeholder="—" aria-label="${esc(cr.label)} — ${esc(c.names[i])}"><span class="cell-err" data-err></span></td>`).join('')}
       <td class="total num" data-total>${t == null ? '—' : fmt(t)}</td>
       <td><button type="button" class="btn-full" data-act="full" data-idx="${i}">${icon('check')} كامل</button></td>
@@ -2416,7 +2430,7 @@ function studentCardBody(c, i, { compact: small = false, week = null } = {}) {
       <div>التقويم البنائي</div><div class="num">${fmt(sm.formative)} / ${ar(40)}</div>
       ${FINS.map((f, k) => `<div>${esc(f.label)}</div><div class="num">${fmt(sm.fin[k])} / ${ar(f.max)}</div>`).join('')}
     </div></div>
-    <div class="card flat"><div class="kv"><div>أسابيع الغياب</div><div class="num">${ar(absenceCount(d, i))}</div><div>نجوم التميّز</div><div class="num">${starCount(d, i) ? '⭐ ' + ar(starCount(d, i)) : ar(0)}</div></div></div>
+    <div class="card flat"><div class="kv"><div>أسابيع الغياب</div><div class="num">${ar(absenceCount(d, i))}</div><div>نجوم التميّز</div><div class="num">${starCount(d, i) ? '⭐ ' + ar(starCount(d, i)) : ar(0)}${isTopStar(d, c.names.length, i) ? ' ' + cupHTML() + ' ' + tr('الأكثر نجومًا') : ''}</div></div></div>
     <div class="card flat stack" data-notes>
       <h3>${icon('edit')} ملاحظات المعلم</h3>
       ${getNotes(d, i).length ? `<ul class="notes">${getNotes(d, i).slice().reverse().map((nt) => T`<li class="${nt.issue ? 'issue' : ''}"><div class="grow"><small class="muted num">${nt.issue ? tr('تنبيه · ') : ''}${nt.w ? T`الأسبوع ${ar(nt.w)} — ` : ''}${ar(new Date(nt.t).toLocaleDateString('en-GB'))}</small><p>${esc(nt.text)}</p></div><button type="button" class="icon-btn" data-act="note-del" data-id="${c.id}" data-idx="${i}" data-t="${esc(nt.t)}" aria-label="حذف الملاحظة">${icon('trash')}</button></li>`).join('')}</ul>` : tr('<p class="hint">لا توجد ملاحظات. الملاحظات تبقى عندك فقط ولا تظهر في بطاقة المشاركة.</p>')}
@@ -4056,10 +4070,14 @@ document.addEventListener('click', async (e) => {
     case 'star': {
       const c = cls(p.id); const w = p.tab; const i = +el.dataset.idx; const d = dataOf(c.id);
       const on = !isStar(d, w, i);
+      const topBefore = [...topStars(d, c.names.length)].join();
       setStar(d, w, i, on);
+      const topNow = topStars(d, c.names.length);
+      const cupMoved = topBefore !== [...topNow].join();
       markDirty(c.id); livePatchItems(c.id, w, i); haptic(on ? 'success' : 'light');
-      { const row = main().querySelector(`[data-stu="${i}"]`); if (row && row.tagName === 'TR') rerenderList(); else if (row) row.outerHTML = stuRow(c, d, w, i); }
-      if (on) toast(T`⭐ ${c.names[i].split(' ')[0]}: نجمة تميّز في الأسبوع ${ar(w)}`);
+      { const row = main().querySelector(`[data-stu="${i}"]`); if (row && (row.tagName === 'TR' || cupMoved)) rerenderList(); else if (row) row.outerHTML = stuRow(c, d, w, i); }
+      if (on && cupMoved && topNow.has(i)) toast(T`🏆 ${c.names[i].split(' ')[0]}: صار الأكثر نجومًا!`);
+      else if (on) toast(T`⭐ ${c.names[i].split(' ')[0]}: نجمة تميّز في الأسبوع ${ar(w)}`);
       break;
     }
     case 'absent': {
@@ -4134,6 +4152,7 @@ document.addEventListener('click', async (e) => {
     case 'chip': case 'full': case 'other': await onScoreAction(act, el, p); break;
     case 'fill': quickFill(p, el.dataset.k); break;
     case 'fill-fin': quickFillFin(p, el.dataset.k); break;
+    case 'random-pick': openRandomPick(p); break;
     case 'today': {
       const d = new Date();
       const v = ar(`${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`);
@@ -4453,6 +4472,103 @@ async function quickFill(p, which) {
   toast(T`عُبّئت ${cells(plan.length)} (${label})`, { action: { label: tr('تراجع'), fn: () => S.ui.undo && S.ui.undo.fn === undo && undo() } });
 }
 
+// ===== اختيار طالب عشوائي للإجابة (عجلة تدور)، ثم درجة المشاركة =====
+// الغائب لا يُختار، ولا يتكرر طالب حتى يأخذ الجميع دورهم (جولة لكل صف وأسبوع، في الذاكرة فقط)
+const PART_K = Math.max(0, CONFIG.criteria.findIndex((cr) => cr.key === 'p'));
+const pickedRound = new Map(); // `${classId}:${week}` → Set
+const SPIN_MS = 3600;
+// العجلة: شريحة لكل طالب حاضر، تبدأ من الأعلى مع عقارب الساعة. الاسم الأول على الشريحة (أو الرقم إن كثر الطلاب)
+function wheelSVG(c, all) {
+  const n = all.length; const R = 96; const a = 360 / n;
+  const pt = (deg) => { const t = (deg * Math.PI) / 180; return `${(100 + R * Math.sin(t)).toFixed(2)} ${(100 - R * Math.cos(t)).toFixed(2)}`; };
+  const fs = n <= 8 ? 11 : n <= 14 ? 9.5 : n <= 24 ? 8.5 : 7;
+  const label = (i) => {
+    if (n > 24) return ar(i + 1);
+    const first = String(c.names[i] || '').split(' ')[0];
+    return esc(first.length > 9 ? first.slice(0, 8) + '…' : first);
+  };
+  const ty = (100 - R * 0.62).toFixed(1);
+  const segs = all.map((i, j) => {
+    // ٤ ألوان بالتناوب (والأخيرة لا تشبه الأولى المجاورة لها)
+    const cls = `seg seg${n > 1 && j === n - 1 && j % 4 === 0 ? 2 : j % 4}`;
+    const shape = n === 1 ? `<circle cx="100" cy="100" r="${R}" class="${cls}"/>`
+      : `<path class="${cls}" d="M100 100 L${pt(j * a)} A${R} ${R} 0 ${a > 180 ? 1 : 0} 1 ${pt((j + 1) * a)} Z"/>`;
+    const mid = j * a + a / 2;
+    // النص على نصف قطر الشريحة
+    return `${shape}<text class="seg-t" x="100" y="${ty}" font-size="${fs}" transform="rotate(${mid.toFixed(2)} 100 100) rotate(90 100 ${ty})" text-anchor="middle" dominant-baseline="central">${label(i)}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 200 200" aria-hidden="true"><g class="rp-rot">${segs}</g><circle cx="100" cy="100" r="13" class="hub"/></svg>`;
+}
+function openRandomPick(p) {
+  const c = cls(p.id); const w = p.tab;
+  if (!c || typeof w !== 'number') return;
+  const key = c.id + ':' + w;
+  const s = openSheet(T`<h2>${icon('shuffle')} اختيار عشوائي</h2>
+    <div class="rp-wheel"><span class="rp-pointer" aria-hidden="true"></span><div data-wheel></div></div>
+    <div data-rp></div>`, { label: tr('اختيار عشوائي') });
+  const box = s.sheet.querySelector('[data-rp]');
+  const wheelBox = s.sheet.querySelector('[data-wheel]');
+  let cur = null; let fresh = false; let saved = false; let spinning = false;
+  let rot = 0; let wheelFor = '';
+  const present = () => c.names.map((_, i) => i).filter((i) => !isAbsent(dataOf(c.id), w, i));
+  const paint = () => {
+    const all = present();
+    if (!all.length) { box.innerHTML = T`<p class="hint">لا يوجد طلاب حاضرون في هذا الأسبوع</p>`; wheelBox.innerHTML = ''; return; }
+    const used = pickedRound.get(key) || new Set();
+    const v = cur == null || spinning ? null : getItems(dataOf(c.id), w, cur)[PART_K];
+    const dis = spinning ? 'disabled' : '';
+    box.innerHTML = T`
+      <div class="rp-card" aria-live="polite">
+        ${spinning || cur == null ? T`<b class="rp-name muted">العجلة تدور…</b>` : `<span class="rp-num num">${ar(cur + 1)}</span><b class="rp-name">${esc(c.names[cur])}</b>`}
+        <small class="muted">اختير ${ar(used.size)} من ${ar(all.length)}${fresh ? ' · ' + tr('جولة جديدة') : ''}</small>
+      </div>
+      <div class="rp-label"><b>درجة ${esc(CRIT[PART_K].label)} — الأسبوع ${ar(w)}</b>${saved ? T`<span class="rp-ok">حُفظت ✓</span>` : ''}</div>
+      <div class="score-chips rp-scores" role="group" aria-label="${esc(CRIT[PART_K].label)}">${CONFIG.chipValues.map((x) => `<button type="button" class="sc" data-rv="${x}" aria-pressed="${v === x}" ${dis}>${ar(x)}</button>`).join('')}</div>
+      <div class="actions"><button type="button" class="btn primary" data-rp-next ${dis}>${icon('shuffle')} لفّ العجلة مرة ثانية</button></div>`;
+  };
+  const pick = () => {
+    if (spinning) return;
+    const all = present();
+    if (!all.length) { paint(); return; }
+    let used = pickedRound.get(key) || new Set();
+    let pool = all.filter((i) => !used.has(i));
+    fresh = !pool.length;
+    if (fresh) { used = new Set(); pool = all; } // الكل أخذ دوره: جولة جديدة
+    pickedRound.set(key, used);
+    cur = pool[Math.floor(Math.random() * pool.length)];
+    used.add(cur); saved = false;
+    // العجلة تُرسم من جديد فقط إن تغيّر الحاضرون (غياب أثناء الحصة)
+    const sig = all.join(',');
+    if (sig !== wheelFor) { wheelBox.innerHTML = wheelSVG(c, all); wheelFor = sig; }
+    const g = wheelBox.querySelector('.rp-rot');
+    const n = all.length; const a = 360 / n; const j = all.indexOf(cur);
+    // تتوقف العجلة ومنتصف شريحة الطالب (مع إزاحة بسيطة) تحت المؤشر في الأعلى
+    const target = -(j * a + a / 2 + (Math.random() - 0.5) * a * 0.6);
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    rot = Math.ceil(rot / 360) * 360 + (reduce ? 0 : 360 * 5) + (((target % 360) + 360) % 360);
+    g.style.transition = reduce ? 'none' : `transform ${SPIN_MS}ms cubic-bezier(.12,.62,.16,1)`;
+    g.style.transform = `rotate(${rot}deg)`;
+    if (reduce) { paint(); return; }
+    spinning = true; paint();
+    setTimeout(() => {
+      spinning = false;
+      if (!s.sheet.isConnected) return;
+      haptic('success'); paint();
+      s.sheet.querySelector('[data-rv]')?.focus({ preventScroll: true });
+    }, SPIN_MS + 80);
+  };
+  s.sheet.addEventListener('click', (e) => {
+    if (e.target.closest('[data-rp-next]') || e.target.closest('.rp-wheel')) { pick(); return; }
+    const b = e.target.closest('[data-rv]');
+    if (!b || cur == null || spinning) return;
+    changeItem(c, w, cur, PART_K, +b.dataset.rv);
+    haptic('light'); saved = true;
+    if (route().name === 'class') refreshStudent(c, w, cur, { rerenderInputs: true });
+    paint();
+  });
+  pick();
+}
+
 // الدرجات النهائية (المشاريع والعملي): الدرجة الكاملة لكل الفارغين، ثم يعدّل المعلم من لا يستحق
 async function quickFillFin(p, which) {
   const c = cls(p.id); const d = dataOf(c.id);
@@ -4606,6 +4722,15 @@ async function loadState() {
     if (!S.settings.subject || (Object.values(ds).includes(S.settings.subject) && S.settings.subject !== want)) S.settings.subject = want; }
   S.grades = all.grades || {};
   S.meta = all.meta || {};
+  // الأسماء دائمًا بالترتيب الأبجدي: كل صف قديم غير مرتب يُرتب عند التشغيل (الأسماء ودرجاتها معًا على هذا الجهاز).
+  // لا نرتب عند وصول بيانات من الحساب أو الجوال: الأسماء والدرجات تصل منفصلة. والكمبيوتر في الإدارة يأخذ ترتيب الجوال.
+  if (!REMOTE) {
+    const moved = S.classes.filter((c) => sortClass(c));
+    if (moved.length) {
+      await store.saveClasses(S.classes);
+      for (const c of moved) await store.saveGrades(c.id, S.grades[c.id]);
+    }
+  }
 }
 
 function maybeNagBackup() {

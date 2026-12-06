@@ -197,6 +197,12 @@ export function setStar(data, week, idx, on) {
   else if (w.star) { delete w.star[idx]; if (!Object.keys(w.star).length) delete w.star; }
   data.t = Date.now();
 }
+/** الأكثر نجومًا في الصف (كل الأسابيع): أرقامهم — كلهم عند التعادل، ولا أحد إن لم توجد نجوم */
+export function topStars(data, n) {
+  const counts = Array.from({ length: n }, (_, i) => starCount(data, i));
+  const max = Math.max(0, ...counts);
+  return new Set(max ? counts.flatMap((c, i) => (c === max ? [i] : [])) : []);
+}
 export function starCount(data, idx) {
   let n = 0;
   for (let w = 1; w <= ALL_WEEKS; w++) if (isStar(data, w, idx)) n++;

@@ -3,7 +3,7 @@ import CONFIG from './config.js';
 import { ViewerLink, FrameCollector, renderQR, splitFrames, iceServersFrom, wakeLock, newShortCode, shortRoom, publishShort, fmtShortCode, relaySupported } from './live.js';
 import {
   WEEKS, ALL_WEEKS, FIN_MAX, toArabicDigits, fmt, weekTotal, periodScore, formative, finalTotal,
-  studentSummary, getItems, getFin, getWeekMeta, progress, weekRemaining, arCompare, round2,
+  studentSummary, getItems, getFin, getWeekMeta, progress, weekRemaining, arCompare, round2, topStars,
 } from './grades-core.js';
 import { T, tr, trCrit, setLang, lang as curLang, translateStatic } from './i18n.js';
 import { signIn, USER_RE, normUser, CLOUD } from './cloud.js';
@@ -609,12 +609,15 @@ function renderGrid() {
   const numTh = `<th class="col-num sticky-a" scope="col">${sortHeader('num', tr('م'))}</th>`;
   const nameTh = `<th class="col-name sticky-b" scope="col">${sortHeader('name', tr('الاسم'))}</th>`;
   const stars = (i) => {
-    if (ui.view === 'week') return (issueAt(d, ui.week, i) ? tr('<span class="issue-badge" title="تنبيه">!</span>') : '') + (starAt(d, ui.week, i) ? tr('<span class="star-badge" title="نجمة تميّز">${I.star}</span>') : '');
+    if (ui.view === 'week') return (issueAt(d, ui.week, i) ? tr('<span class="issue-badge" title="تنبيه">!</span>') : '') + (starAt(d, ui.week, i) ? T`<span class="star-badge" title="نجمة تميّز">${I.star}</span>` : '');
     let n = 0; for (let w = 1; w <= ALL_WEEKS; w++) if (starAt(d, w, i)) n++;
     let k = 0; for (let w = 1; w <= ALL_WEEKS; w++) if (issueAt(d, w, i)) k++;
     return (k ? tr('<span class="issue-badge" title="تنبيه">!</span>') : '') + (n ? T`<span class="star-badge" title="نجوم التميّز">${I.star}${n > 1 ? `<small>${ar(n)}</small>` : ''}</span>` : '');
   };
-  const nameCell = (i) => `<td class="col-num sticky-a">${ar(i + 1)}</td><th class="col-name sticky-b" scope="row"><span class="name">${esc(model.names[i]) || '<span class="muted">—</span>'}</span>${stars(i)}</th>`;
+  // كأس 🏆 للأكثر نجومًا (يظهر فقط إن كانت النجوم ظاهرة للطلاب)
+  const top = topStars(d, n);
+  const cup = (i) => (top.has(i) ? T`<span class="cup-badge" title="الأكثر نجومًا" role="img" aria-label="الأكثر نجومًا">🏆</span>` : '');
+  const nameCell = (i) => `<td class="col-num sticky-a">${ar(i + 1)}</td><th class="col-name sticky-b" scope="row"><span class="name">${esc(model.names[i]) || '<span class="muted">—</span>'}</span>${stars(i)}${cup(i)}</th>`;
 
   if (ui.view === 'summary') {
     let wk = '';

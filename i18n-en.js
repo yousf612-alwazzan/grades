@@ -1,6 +1,21 @@
 // ترجمة الواجهة للإنجليزية. المفتاح = النص العربي كما في الكود (و{} مكان كل قيمة متغيرة؛ {0} {1} لإعادة الترتيب).
 // لتعديل ترجمة: غيّر النص الإنجليزي فقط. نص بلا ترجمة يظهر بالعربية.
 export default {
+  "الترتيب الأبجدي إجباري على كل الصفوف حتى القديمة، ودرجات كل طالب تنتقل معه": "Alphabetical order is now enforced on all classes, including old ones, and each student's grades move with them",
+  "عجلة تدور لاختيار طالب عشوائي يجاوب، ثم درجة المشاركة له مباشرة": "A spinning wheel picks a random student to answer, then you give their participation grade right away",
+  "كأس 🏆 عند اسم الطالب الأكثر نجومًا — يظهر للطلاب على شاشة العرض": "A 🏆 trophy next to the student with the most stars — shown to students on the display screen",
+  "الأكثر نجومًا": "Most stars",
+  "🏆 {}: صار الأكثر نجومًا!": "🏆 {}: now has the most stars!",
+  "اختيار عشوائي": "Random pick",
+  "عشوائي": "Random",
+  "طالب عشوائي يجاوب، ثم تعطيه درجة المشاركة": "A random student answers, then you give their participation grade",
+  "لا يوجد طلاب حاضرون في هذا الأسبوع": "No students present this week",
+  "اختير {} من {}": "Picked {} of {}",
+  "جولة جديدة": "new round",
+  "درجة {} — الأسبوع {}": "{} grade — week {}",
+  "حُفظت ✓": "Saved ✓",
+  "العجلة تدور…": "The wheel is spinning…",
+  "لفّ العجلة مرة ثانية": "Spin again",
   "أسماء الطلاب دائمًا بالترتيب الأبجدي: الطالب الجديد أو المنقول ينضاف في مكانه، ودرجات كل طالب تنتقل معه": "Student names are always in alphabetical order: a new or transferred student is added in their place, and each student's grades move with them",
   "صفحة الدرجات النهائية على الكمبيوتر: زر «الكل كامل» يعطي الكل الدرجة الكاملة ثم يعدّل المعلم من لا يستحق": "Final grades on the computer: a «Full marks for all» button gives everyone full marks, then the teacher adjusts those who don't deserve it",
   "١٥ أسبوع: الأسابيع ١١–١٥ إضافية للرصد والحضور ولا تدخل في المجموع": "15 weeks: weeks 11–15 are extra, for grading and attendance only, and don't count in the total",
