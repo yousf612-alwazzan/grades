@@ -4,7 +4,7 @@
 
 export const CONFIG = {
   appName: 'متابعة الدرجات',
-  version: '2.28.0',
+  version: '2.29.0',
   releaseDate: '2026-12-06',
 
   // قواعد الدرجات
@@ -35,7 +35,10 @@ export const CONFIG = {
   stunServers: ['stun:stun.l.google.com:19302'],
   // رابط صفحة العرض على الكمبيوتر. فارغ = نفس رابط التطبيق + view.html
   // (في تطبيق أندرويد ضع هنا رابط الاستضافة، مثل https://example.netlify.app/view.html)
-  viewUrl: 'https://yousf612-alwazzan.github.io/grades/view.html',
+  viewUrl: 'https://mtaba.pages.dev/view.html',
+  // رابط التطبيق الحالي. الرابط القديم (فيه اسم صاحب التطبيق) يبقى فترة ويعرض رسالة «انتقلنا» إليه
+  siteUrl: 'https://mtaba.pages.dev/',
+  oldHosts: ['yousf612-alwazzan.github.io'],
   // خادم المزامنة المشفّرة (نسخة الآيفون والموقع فقط — أندرويد لا يستعمله). فارغ = بلا حسابات.
   cloudUrl: 'https://grades-sync.grades-sync.workers.dev',
 

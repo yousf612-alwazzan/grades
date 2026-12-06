@@ -815,3 +815,31 @@ body { font-family: 'IBM Plex Sans Arabic', system-ui, -apple-system, 'Segoe UI'
 .login-form .lf input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
 .login-form .field-error { color: var(--error); font-weight: 600; margin: 0; }
 .login-form .lf-help { font-size: 13px; margin: 0; }
+
+/* الرابط القديم: شريط «انتقلنا» */
+.moved-bar { position: sticky; top: 0; z-index: 50; padding: 10px 16px; text-align: center; font-weight: 700; background: var(--warning-soft, #fff4d6); color: var(--text); border-bottom: 1px solid var(--border); }
+.moved-bar a { color: var(--primary); text-decoration: underline; }
+
+/* ===== حماس الطلاب ===== */
+.podium { margin-top: 12px; padding: 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--border); }
+.podium[hidden] { display: none; }
+.pod-title { font-weight: 800; margin-bottom: 8px; }
+.pod-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pod-list li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; background: var(--bg); }
+.pod-list li.pod-1 { background: color-mix(in srgb, #f5b301 18%, var(--card)); }
+.pod-medal { font-size: 1.35em; line-height: 1; }
+.pod-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pod-n { display: inline-flex; align-items: center; gap: 3px; font-weight: 800; color: var(--gold, #c98a00); }
+.pod-n svg { width: 1em; height: 1em; fill: currentColor; }
+.celebrate { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: rgba(0, 0, 0, .45); animation: celebFade 4.2s ease forwards; cursor: pointer; }
+.celebrate-card { display: grid; justify-items: center; gap: 6px; padding: 28px 48px; border-radius: 24px; background: var(--card); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, .35); text-align: center; animation: celebPop 600ms cubic-bezier(.2, 1.4, .4, 1); }
+.celebrate-icon { font-size: clamp(64px, 10vw, 120px); line-height: 1; }
+.celebrate-card b { font-size: clamp(32px, 5vw, 64px); line-height: 1.2; }
+.celebrate-card span { font-size: clamp(20px, 2.6vw, 32px); font-weight: 800; color: var(--primary); }
+.celebrate.cup .celebrate-card span { color: #c98a00; }
+.confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.confetti i { position: absolute; top: -20px; left: var(--x); width: 10px; height: 16px; background: var(--c); border-radius: 2px; transform: rotate(var(--r)); animation: confFall 2.8s var(--d) cubic-bezier(.3, .6, .5, 1) forwards; }
+@keyframes confFall { to { transform: translateY(110vh) rotate(calc(var(--r) + 540deg)); } }
+@keyframes celebPop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes celebFade { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .celebrate, .celebrate-card { animation: none; } }

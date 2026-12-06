@@ -290,6 +290,24 @@ ${footerBlock(date)}
 }
 
 // اسم ملف/عنوان مقترح لمهمة الطباعة (يظهر اسمًا لملف PDF)
+/** شهادة تقدير لطالب (صفحة A4 أفقية). reason: سبب التقدير كما كتبه المعلم. */
+export function certificateHTML({ classLabel = '', name = '', reason = '', settings = {}, date } = {}) {
+  const st = settings || {};
+  const org = [tr('دولة الكويت'), tr('وزارة التربية'), st.school ? String(st.school) : ''].filter(Boolean).map((x) => esc(x)).join(' — ');
+  const cls = [classLabel ? T`الصف ${esc(classLabel)}` : '', st.subject ? T`مادة ${esc(st.subject)}` : ''].filter(Boolean).join(' — ');
+  return T`<div class="report report-cert" dir="rtl" lang="ar"><div class="cert-frame">
+  <div class="cert-org">${org}</div>
+  <div class="cert-badge" aria-hidden="true">🏆</div>
+  <h1 class="cert-title">شهادة تقدير</h1>
+  <p class="cert-lead">يسرّنا أن نقدّم هذه الشهادة للطالب</p>
+  <div class="cert-name">${esc(name)}</div>
+  ${reason ? `<p class="cert-reason">${esc(reason)}</p>` : ''}
+  ${cls ? `<p class="cert-class">${cls}</p>` : ''}
+  <p class="cert-wish">مع تمنياتنا له بدوام التميّز والنجاح</p>
+  <div class="cert-sigs"><div><span>معلم المادة</span><b>${st.teacher ? esc(st.teacher) : '<span class="blank-line"></span>'}</b></div><div><span>التاريخ</span><b>${dateText(date)}</b></div></div>
+</div></div>`;
+}
+
 export function reportTitle(kind, classLabel = '') {
   const t = { p1: tr('كشف_الفترة_الأولى'), p2: tr('كشف_الفترة_الثانية'), final: tr('كشف_الرصد_النهائي'), all: tr('كشف_الدرجات'), attendance: tr('كشف_الحضور_والغياب'), student: tr('تقرير_طالب') }[kind] || tr('كشف');
   const label = String(classLabel || '').replace(/[\\/:*?"<>|\u0000-\u001F]+/g, '').trim().replace(/\s+/g, '_');
@@ -297,6 +315,21 @@ export function reportTitle(kind, classLabel = '') {
 }
 
 export const REPORT_CSS = `
+.report-cert { page: cert; }
+@page cert { size: A4 landscape; margin: 10mm; @bottom-center { content: none; } }
+.report .cert-frame { height: 186mm; border: 3mm double #b07a04; border-radius: 6mm; padding: 10mm 16mm; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3mm; text-align: center;
+  background: radial-gradient(circle at 50% 0, #fff8e1, #fff 60%); }
+.report .cert-org { font-weight: 700; font-size: 12pt; color: #444; }
+.report .cert-badge { font-size: 40pt; line-height: 1; }
+.report .cert-title { font-size: 38pt; margin: 0; color: #8a5a00; letter-spacing: 0; }
+.report .cert-lead { font-size: 15pt; margin: 0; }
+.report .cert-name { font-size: 30pt; font-weight: 800; padding: 1mm 10mm 2mm; border-bottom: 1pt solid #b07a04; }
+.report .cert-reason { font-size: 16pt; margin: 2mm 0 0; max-width: 220mm; }
+.report .cert-class { font-size: 13pt; margin: 0; color: #333; }
+.report .cert-wish { font-size: 13pt; margin: 2mm 0 0; color: #555; }
+.report .cert-sigs { display: flex; gap: 40mm; margin-top: 8mm; font-size: 12pt; }
+.report .cert-sigs > div { display: grid; gap: 2mm; min-width: 50mm; }
+.report .cert-sigs b { border-top: 1pt solid #000; padding-top: 2mm; font-weight: 700; }
 #print-root { display: none; }
 @page { size: A4 landscape; margin: 9mm 9mm 11mm; @bottom-center { content: "صفحة " counter(page) " من " counter(pages); font: 8pt 'Cairo', sans-serif; color: #555; } }
 @media print {

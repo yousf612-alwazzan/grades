@@ -13,6 +13,14 @@ const E2E = params.has('e2e');
 // صفحة الكمبيوتر فُتحت من جوال (اختصار قديم أو رابط): ننقله لواجهة الجوال وشاشة دخولها
 if (!E2E && window.top === window && /iPad|iPhone|iPod|Android|Mobi|Windows Phone|Opera Mini|IEMobile/i.test(navigator.userAgent || '') || (!E2E && window.top === window && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) location.replace('./');
 // رقم النسخة ظاهر في صفحة الربط حتى يعرف المعلم أن الصفحة محدّثة
+// الرابط القديم: رسالة «انتقلنا» أعلى الصفحة
+function paintMoved() {
+  if (!(CONFIG.oldHosts || []).includes(location.hostname) || !CONFIG.siteUrl || document.getElementById('moved-bar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'moved-bar'; bar.className = 'moved-bar';
+  bar.innerHTML = T`شاشة العرض انتقلت لرابط جديد: <a href="${esc(CONFIG.siteUrl + 'view.html')}" dir="ltr">${esc(CONFIG.siteUrl.replace(/^https:\/\//, '') + 'view.html')}</a>`;
+  document.body.prepend(bar);
+}
 function paintVerNote() { const el = document.getElementById('ver-note'); if (el) el.textContent = T`نسخة صفحة العرض ${toArabicDigits(CONFIG.version)} — إن لم تظهر الميزات الجديدة اضغط Ctrl+Shift+R مرة واحدة`; }
 paintVerNote();
 // رجوع من التطبيق بعد الخروج التلقائي (ساعة ونصف)
@@ -20,6 +28,7 @@ setTimeout(() => { try { if (sessionStorage.getItem('gfu-cloud-ended')) { sessio
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+paintMoved();
 const ar = (n) => toArabicDigits(n);
 // التاريخ: ISO (YYYY-MM-DD) يُعرض بصيغة عربية مقروءة، وغير ذلك كما هو بأرقام عربية
 const dateFmts = {};
@@ -987,6 +996,7 @@ function stats() {
 }
 
 function renderSidebar() {
+  renderPodium();
   const s = stats();
   const pct = Math.round(s.ratio * 100);
   $('stats').innerHTML = T`
@@ -1067,6 +1077,7 @@ function render(flash = false) {
   wrap.scrollTop = scroll[0]; wrap.scrollLeft = scroll[1];
   if (before && before.size) flashChanged(wrap, before);
   if (ui.drawerIdx != null) openDrawer(ui.drawerIdx, true);
+  checkCelebrate(flash);
 }
 
 function flashChanged(root, before) {
@@ -1077,6 +1088,59 @@ function flashChanged(root, before) {
       setTimeout(() => td.classList.remove('flash'), reduceMotion.matches ? 1200 : 1400);
     }
   });
+}
+
+// ===== حماس الطلاب: احتفال بالنجمة الجديدة أو انتقال الكأس، ومنصة الأكثر نجومًا =====
+// تعمل على البيانات الظاهرة فقط: إن أخفى المعلم النجوم أو الأسماء عن الطلاب فلا نجوم/أسماء هنا أصلًا
+function starCounts(d, n) {
+  return Array.from({ length: n }, (_, i) => { let k = 0; for (let w = 1; w <= ALL_WEEKS; w++) if (starAt(d, w, i)) k++; return k; });
+}
+let celebBase = null; // {key, counts, top} — آخر حالة رأيناها لهذا الصف
+function checkCelebrate(flash) {
+  if (!model || isSolo()) { celebBase = null; return; }
+  const n = model.names.length;
+  const key = (hello?.classLabel || '') + ':' + n;
+  const counts = starCounts(model.data, n);
+  const top = topStars(model.data, n);
+  const prev = celebBase && celebBase.key === key ? celebBase : null;
+  celebBase = { key, counts, top };
+  if (!prev || !flash) return; // أول عرض للصف: بلا احتفال
+  const gained = counts.flatMap((c, i) => (c > prev.counts[i] ? [i] : []));
+  const newTop = gained.filter((i) => top.has(i) && !prev.top.has(i));
+  if (newTop.length) celebrate(newTop[0], 'cup');
+  else if (gained.length) celebrate(gained[0], 'star');
+}
+let celebTimer = null;
+function celebrate(i, kind) {
+  document.getElementById('celebrate')?.remove();
+  clearTimeout(celebTimer);
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const colors = ['#f5b301', '#ff5d5d', '#3ecf8e', '#4c8dff', '#c77dff'];
+  const conf = reduce ? '' : Array.from({ length: 60 }, (_, k) => `<i style="--x:${(Math.random() * 100).toFixed(1)}vw;--d:${(Math.random() * 0.7).toFixed(2)}s;--r:${Math.floor(Math.random() * 360)}deg;--c:${colors[k % colors.length]}"></i>`).join('');
+  const el = document.createElement('div');
+  el.id = 'celebrate'; el.className = 'celebrate ' + kind;
+  el.setAttribute('role', 'status');
+  el.innerHTML = `<div class="confetti" aria-hidden="true">${conf}</div><div class="celebrate-card"><div class="celebrate-icon" aria-hidden="true">${kind === 'cup' ? '🏆' : '⭐'}</div><b>${esc(model.names[i] || T`طالب ${ar(i + 1)}`)}</b><span>${kind === 'cup' ? tr('صار الأكثر نجومًا!') : tr('نجمة تميّز!')}</span></div>`;
+  el.addEventListener('click', () => el.remove());
+  document.body.appendChild(el);
+  celebTimer = setTimeout(() => el.remove(), 4200);
+}
+// منصة الأوائل: أعلى ٣ بالنجوم (المتعادلون بنفس الميدالية)
+function renderPodium() {
+  const box = $('podium');
+  if (!box) return;
+  const n = model.names.length;
+  const counts = starCounts(model.data, n);
+  const order = counts.map((c, i) => [c, i]).filter(([c]) => c > 0).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, 3);
+  box.hidden = !order.length;
+  if (!order.length) { box.innerHTML = ''; return; }
+  const medal = ['🥇', '🥈', '🥉'];
+  let rank = 0; let last = null;
+  const rows = order.map(([c, i], k) => {
+    if (c !== last) { rank = k; last = c; }
+    return `<li class="pod-${rank + 1}"><span class="pod-medal" aria-hidden="true">${medal[rank]}</span><span class="pod-name">${esc(model.names[i] || T`طالب ${ar(i + 1)}`)}</span><span class="pod-n num">${I.star}${ar(c)}</span></li>`;
+  }).join('');
+  box.innerHTML = T`<div class="pod-title">الأكثر نجومًا</div><ol class="pod-list">${rows}</ol>`;
 }
 
 function renderEmptyWaiting() {

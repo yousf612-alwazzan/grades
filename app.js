@@ -14,7 +14,7 @@ import {
   studentComplete, weekRemaining, weekComplete, finalsRemaining, firstIncompleteWeek, progress,
   studentCardText, cleanNames, arCompare, remapData, nameKey, topStars,
   isAbsent, setAbsent, absenceCount, getNotes, addNote, deleteNote,
-  isStar, setStar, starCount, weekIssues, clearWeekIssues,
+  isStar, setStar, starCount, weekIssues, clearWeekIssues, attendanceSummary,
 } from './grades-core.js';
 import * as localStore from './store.js';
 import { buildTransfer, transferFileName, parseTransfer, applyTransfer, moveStudents } from './transfer.js';
@@ -1208,6 +1208,12 @@ function openNotif() {
   sh.sheet.addEventListener('click', (e) => { if (e.target.closest('[data-act]') || e.target.closest('[data-x]')) setTimeout(() => sh.close(), 0); });
 }
 
+// الرابط القديم: ندعو المعلم للرابط الجديد (درجاته ترجع من حسابه بعد الدخول هناك)
+const ON_OLD_HOST = !platform.isNative && (CONFIG.oldHosts || []).includes(location.hostname);
+function movedHTML() {
+  if (!ON_OLD_HOST || !CONFIG.siteUrl) return '';
+  return T`<div class="alert warn moved" data-testid="moved">${icon('info')}<div class="grow"><strong>التطبيق انتقل لرابط جديد</strong><p>افتح الرابط الجديد وأضفه للشاشة الرئيسية، ثم سجّل دخولك بنفس حسابك — درجاتك ترجع تلقائيًا.</p><a class="btn primary sm" href="${esc(CONFIG.siteUrl)}" dir="ltr">${esc(CONFIG.siteUrl.replace(/^https:\/\//, '').replace(/\/$/, ''))}</a></div></div>`;
+}
 function Home() {
   const st = S.settings;
   const tName = String(st.teacher || '').replace(/^\s*(أ\.|أ\s|الأستاذ|استاذ|أستاذ)\s*/, '').trim(); // بلا «أ.» مكرر لو كتبها المعلم
@@ -1230,11 +1236,13 @@ function Home() {
       <button type="button" class="btn primary lg block" data-act="new-class">${icon('plus')} أضف صفك</button>
       <p class="hint" style="margin-top:12px">لديك نسخة احتياطية؟ <button type="button" class="btn ghost sm" data-act="restore">استرجاع نسخة</button></p></div>`;
   } else {
-    body = `<div class="home-grid stack">${S.classes.map(classCard).join('')}${REMOTE && false ? '' : T`<button type="button" class="card add-card" data-act="new-class">${icon('plus')}<span>أضف صفًا</span></button>`}</div>`;
+    body = `<div class="home-grid stack">${S.classes.map(classCard).join('')}${REMOTE && false ? '' : T`<button type="button" class="card add-card" data-act="new-class">${icon('plus')}<span>أضف صفًا</span></button>`}</div>`
+      + (S.classes.filter((c) => c.names.length).length >= 2 ? T`<button type="button" class="card challenge-card" data-act="challenge"><span class="ch-ico" aria-hidden="true">⚔️</span><span class="grow"><strong>تحدي الشعب</strong><small>أي شعبة أكثر نجوم وحضور؟ اعرضها للطلاب</small></span>${icon('next')}</button>` : '');
   }
 
   return T`${appbar({ title: helloTitle, sub: helloSub, backBtn: false, save: true, actions: addBtn + bellBtn() })}
   <div class="wrap stack home-wrap">
+    ${movedHTML()}
     ${body}
     <p class="hint version-line num" data-testid="app-version">${platform.isNative || REMOTE ? T`الإصدار ${ar(CONFIG.version)}` : T`<button type="button" class="ver-check" data-act="update-check">${icon('refresh')} الإصدار ${ar(CONFIG.version)} · ابحث عن تحديث</button>`}</p>
   </div>`;
@@ -2440,6 +2448,7 @@ function studentCardBody(c, i, { compact: small = false, week = null } = {}) {
     </div>
     <button type="button" class="btn primary block" data-act="share-student" data-id="${c.id}" data-idx="${i}">${icon('share')} مشاركة البطاقة</button>
     <button type="button" class="btn block" data-act="print-student" data-id="${c.id}" data-idx="${i}">${icon('sheet')} طباعة تقرير الطالب (PDF)</button>
+    <button type="button" class="btn block" data-act="cert-student" data-id="${c.id}" data-idx="${i}">🏆 شهادة تقدير (طباعة)</button>
     ${REMOTE ? '' : T`<button type="button" class="btn danger-ghost block" data-act="del-student" data-id="${c.id}" data-idx="${i}">${icon('trash')} حذف الطالب (خرج من المدرسة)</button>`}
     ${small ? T`<button type="button" class="btn ghost block" data-act="close-aside">إغلاق البطاقة</button>` : ''}
   </div>`;
@@ -3234,6 +3243,58 @@ async function printReport(kind, c, idx, part = 'all') {
   setTimeout(() => { document.title = oldTitle; }, 1500);
 }
 
+// ===== تحدي الشعب: مقارنة إيجابية بين صفوف المعلم =====
+// الترتيب بالنجوم لكل طالب (عادل مهما كان عدد الطلاب)، ثم نسبة الحضور. لا درجات ولا أسماء طلاب
+function challengeRows() {
+  return S.classes.filter((c) => c.names.length).map((c) => {
+    const d = dataOf(c.id); const n = c.names.length;
+    let stars = 0; for (let i = 0; i < n; i++) stars += starCount(d, i);
+    let pres = 0; let abs = 0; for (const a of attendanceSummary(d, n)) { pres += a.present; abs += a.count; }
+    return { c, n, stars, per: stars / n, att: pres + abs ? pres / (pres + abs) : null };
+  }).sort((a, b) => b.per - a.per || (b.att ?? -1) - (a.att ?? -1) || arCompare(a.c.label, b.c.label));
+}
+function showChallenge() {
+  const rows = challengeRows();
+  const maxPer = Math.max(0.0001, ...rows.map((r) => r.per));
+  const medal = ['🥇', '🥈', '🥉'];
+  const list = rows.map((r, k) => T`<li class="ch-row ${k === 0 && r.stars ? 'lead' : ''}">
+      <span class="ch-medal" aria-hidden="true">${r.stars && k < 3 ? medal[k] : ar(k + 1)}</span>
+      <span class="grow"><strong>${esc(r.c.label)}</strong>
+        <span class="ch-bar" aria-hidden="true"><span style="inline-size:${Math.round((r.per / maxPer) * 100)}%"></span></span>
+        <small class="muted num">⭐ ${ar(r.stars)} نجمة · ${ar(Math.round(r.per * 10) / 10)} لكل طالب${r.att == null ? '' : T` · الحضور ${ar(Math.round(r.att * 100))}%`}</small></span>
+    </li>`).join('');
+  openSheet(T`<h2>⚔️ تحدي الشعب</h2>
+    <p class="hint">الشعبة الأولى هي الأكثر نجوم تميّز لكل طالب — عادلة مهما كان عدد الطلاب. وعند التعادل: الأعلى حضورًا.</p>
+    <ol class="ch-list">${list}</ol>
+    <div class="actions"><button type="button" class="btn primary" data-x autofocus>تم</button></div>`, { wide: true, label: tr('تحدي الشعب') }).sheet.addEventListener('click', (e) => { if (e.target.closest('[data-x]')) e.currentTarget.querySelector('.sheet-x').click(); });
+}
+
+// ===== شهادة تقدير لطالب: سبب مقترح يعدّله المعلم، ثم طباعة =====
+function certReason(c, i) {
+  const d = dataOf(c.id); const n = starCount(d, i);
+  if (n && isTopStar(d, c.names.length, i)) return T`لحصوله على أكثر نجوم التميّز في الصف (${ar(n)} نجوم)`;
+  if (n) return T`لحصوله على ${ar(n)} من نجوم التميّز`;
+  const a = attendanceSummary(d, c.names.length)[i];
+  if (a && a.present >= 3 && !a.count) return tr('لالتزامه بالحضور الكامل');
+  return tr('لتميّزه واجتهاده ومشاركته الفعّالة');
+}
+function openCertificate(c, i) {
+  if (!c || !(i >= 0 && i < c.names.length)) return;
+  const sh = openSheet(T`<h2>🏆 شهادة تقدير</h2>
+    <p><strong>${esc(c.names[i])}</strong> — ${esc(c.label)}</p>
+    <div class="field"><label for="cert-reason">سبب التقدير (يظهر في الشهادة)</label><textarea id="cert-reason" class="textarea" maxlength="160" style="min-height:70px">${esc(certReason(c, i))}</textarea></div>
+    <div class="actions"><button type="button" class="btn" data-x>إلغاء</button><button type="button" class="btn primary" data-cert-go>${icon('sheet')} طباعة الشهادة</button></div>`, { label: tr('شهادة تقدير') });
+  sh.sheet.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-x]')) { sh.close(); return; }
+    if (!e.target.closest('[data-cert-go]')) return;
+    const reason = sh.sheet.querySelector('#cert-reason').value.replace(/\s+/g, ' ').trim();
+    sh.close();
+    let R;
+    try { R = await import('./reports.js'); } catch { toast(tr('تعذّر تجهيز التقرير'), { err: true }); return; }
+    printHTML(R, R.certificateHTML({ classLabel: c.label, name: c.names[i], reason, settings: S.settings }), T`شهادة_تقدير_${c.names[i]}`);
+  });
+}
+
 function pickStudent(c, title) {
   return new Promise((resolve) => {
     let res = null;
@@ -4011,6 +4072,8 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'print-student': printReport('student', cls(el.dataset.id), +el.dataset.idx); break;
+    case 'cert-student': openCertificate(cls(el.dataset.id), +el.dataset.idx); break;
+    case 'challenge': showChallenge(); break;
     case 'open-class': S.ui.selected = null; setFilter('all'); go('class', { id: el.dataset.id }); break;
     case 'resume': {
       e.stopPropagation();
