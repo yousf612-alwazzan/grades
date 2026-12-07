@@ -424,8 +424,13 @@ let qrMode = !CLOUD || E2E || params.has('qr');
 function paintLogin() {
   const el = $('screen-login'); if (!el) return;
   const on = !qrMode && ui.screen === 'pair';
+  const was = !el.hidden;
   el.hidden = !on;
   document.body.classList.toggle('auth', on);
+  // أزرار صفحة الربط خلف صفحة الدخول لا يصلها Tab ولا قارئ الشاشة
+  $('app').inert = on;
+  // أول ما تظهر: المؤشر في أول خانة فاضية (اسم المستخدم غالبًا)
+  if (on && !was) setTimeout(() => { if (el.hidden || el.contains(document.activeElement)) return; const u = $('lg-u'); (u.value ? $('lg-p') : u).focus(); }, 30);
 }
 function showLogin(on) {
   qrMode = !on; closeModals(); paintLogin();
@@ -1132,7 +1137,7 @@ function celebrate(i, kind) {
   document.getElementById('celebrate')?.remove();
   clearTimeout(celebTimer);
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const colors = ['#f5b301', '#ff5d5d', '#3ecf8e', '#4c8dff', '#c77dff'];
+  const colors = ['#f5b301', '#ff5d5d', '#3ecf8e', '#f97316', '#c77dff'];
   const conf = reduce ? '' : Array.from({ length: 60 }, (_, k) => `<i style="--x:${(Math.random() * 100).toFixed(1)}vw;--d:${(Math.random() * 0.7).toFixed(2)}s;--r:${Math.floor(Math.random() * 360)}deg;--c:${colors[k % colors.length]}"></i>`).join('');
   const el = document.createElement('div');
   el.id = 'celebrate'; el.className = 'celebrate ' + kind;

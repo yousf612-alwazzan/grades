@@ -23,10 +23,10 @@ html.nd[data-theme="dark"] { --toast-bg: rgba(38, 48, 66, .94); --toast-ink: #f4
   /* ---------- القائمة الجانبية ---------- */
   html.nd body:not(.rail-mini) { --rail-w: 224px; }
   html.nd .rail { padding: 18px 12px 14px; gap: 0; }
-  html.nd .rail .brand { padding: 4px 12px 16px; padding-inline-end: 44px; font-weight: 800; font-size: 17px; gap: 10px; }
+  html.nd .rail .brand { padding: 4px 12px 16px; padding-inline-end: 52px; font-weight: 800; font-size: 17px; gap: 10px; min-height: 44px; }
   html.nd .rail .brand-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  html.nd .rail .rail-toggle { opacity: .7; }
-  html.nd .rail .rail-toggle:hover { opacity: 1; background: color-mix(in srgb, var(--chip) 80%, transparent); }
+  html.nd .rail .rail-toggle { width: 44px; height: 44px; border-radius: 12px; color: var(--muted); margin-top: -8px; }
+  html.nd .rail .rail-toggle:hover { color: var(--text); background: color-mix(in srgb, var(--chip) 80%, transparent); }
   html.nd .rail-nav { gap: 2px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; margin-inline: -4px; padding-inline: 4px; scrollbar-width: thin; }
   html.nd .rail .tab { min-height: 44px; padding: 0 12px; gap: 10px; border-radius: 12px; font-size: 15px; font-weight: 600; flex: none; }
   html.nd .rail .tab svg.i { width: 20px; height: 20px; }
@@ -36,6 +36,7 @@ html.nd[data-theme="dark"] { --toast-bg: rgba(38, 48, 66, .94); --toast-ink: #f4
   html.nd .rail-cls .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); margin-inline-start: auto; }
   html.nd .rail-cls .dot.done { background: var(--success); }
   html.nd .rail-cls .dot.part { background: var(--warning); }
+  html.nd .rail-cls .rc-ico { display: none; }
   html.nd .rail .rail-side { margin-top: 6px; }
 
   html.nd .rail-bottom { flex: none; gap: 10px; padding-top: 12px; margin-top: 10px; border-top: 1px solid var(--border); }
@@ -73,19 +74,35 @@ html.nd[data-theme="dark"] { --toast-bg: rgba(38, 48, 66, .94); --toast-ink: #f4
   html.nd .nd-acct .ra-sync.s-offline, html.nd .nd-acct .ra-sync.s-auth { color: var(--error); }
   html.nd .nd-acct .ra-sync.s-offline svg.i, html.nd .nd-acct .ra-sync.s-auth svg.i { color: var(--error); }
   html.nd .nd-acct .ra-row { gap: 4px; }
-  html.nd .nd-acct .ra-timer { flex: 1; min-width: 0; padding: 0 4px; font-size: 12.5px; }
+  html.nd .nd-acct .ra-timer { flex: 1; min-width: 0; padding: 0 4px; font-size: 12.5px; color: var(--muted); }
+  html.nd .rail-account.nd-acct .ra-timer b:not(.soon) { color: var(--warm); }
   html.nd .nd-acct .ra-logout { width: 44px; height: 44px; border-radius: 12px; }
   html.nd .rail .rail-acct.login { background: var(--grad-primary); color: var(--primary-ink); box-shadow: var(--glow); justify-content: center; }
   html.nd .rail .rail-foot { padding: 0 4px; font-size: 12px; }
-  html.nd .rail .ver-check { opacity: .75; font-size: 12px; min-height: 32px; }
-  html.nd .rail .ver-check:hover { opacity: 1; }
+  html.nd .ver-check { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 12px; background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+  html.nd .ver-check:hover { color: var(--text); background: color-mix(in srgb, var(--chip) 80%, transparent); }
+  html.nd .ver-check svg.i { width: 15px; height: 15px; flex: none; }
+  html.nd .rail .ver-check { margin-inline-start: -8px; }
 
-  /* القائمة المصغّرة: الأيقونات فقط */
+  /* القائمة المصغّرة: أيقونات فقط — والصفوف تبقى (أيقونة + نقطة الحالة، واسم الصف عند التأشير)، وزر المظهر وعدّاد الخروج ظاهرين */
   html.nd body.rail-mini .rail .brand { padding-inline-end: 0; justify-content: center; }
-  html.nd body.rail-mini .rail .brand-name, html.nd body.rail-mini .rail-label, html.nd body.rail-mini .rail-cls,
-  html.nd body.rail-mini .me, html.nd body.rail-mini .nd-acct .ra-timer, html.nd body.rail-mini .nd-acct .ra-sync .tab-label { display: none; }
+  html.nd body.rail-mini .rail .rail-toggle { margin-top: 0; }
+  html.nd body.rail-mini .rail .brand-name, html.nd body.rail-mini .rail-label,
+  html.nd body.rail-mini .me-who, html.nd body.rail-mini [data-rail-lesson], html.nd body.rail-mini .nd-acct .ra-timer > span, html.nd body.rail-mini .nd-acct .ra-sync .tab-label { display: none; }
+  html.nd body.rail-mini .rail-nav { padding-top: 4px; }
+  html.nd body.rail-mini .rail-label + .rail-cls, html.nd body.rail-mini .rail-cls + .rail-label { margin-top: 8px; }
+  html.nd body.rail-mini .rail-cls { position: relative; }
+  html.nd body.rail-mini .rail-cls .rc-ico { display: grid; }
+  html.nd body.rail-mini .rail-cls .dot { position: absolute; top: 9px; inset-inline-end: 12px; margin: 0; width: 9px; height: 9px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--card) 85%, transparent); }
+  html.nd body.rail-mini .me-top { justify-content: center; padding: 0; }
   html.nd body.rail-mini .nd-acct .ra-sync { justify-content: center; }
-  html.nd body.rail-mini .nd-acct .ra-row { justify-content: center; }
+  html.nd body.rail-mini .nd-acct .ra-row { justify-content: center; align-items: center; gap: 2px; }
+  html.nd body.rail-mini .nd-acct .ra-timer { display: block; flex: none; order: 2; padding: 0; text-align: center; }
+  html.nd body.rail-mini .nd-acct .ra-timer b { margin: 0; font-size: 12px; }
+  html.nd body.rail-mini .rail .rail-foot { display: flex; justify-content: center; padding: 0; font-size: 0; }
+  html.nd body.rail-mini .rail .rail-foot .ver-check { font-size: 0; gap: 0; width: 44px; justify-content: center; margin: 0; padding: 0; }
+  html.nd body.rail-mini .rail .rail-foot .ver-check svg.i { width: 18px; height: 18px; }
+  html.nd body.rail-mini .rail .rail-foot .remote-note { font-size: 0; justify-content: center; }
 
   /* ---------- «اليوم» ---------- */
   html.nd .nd-home, html.nd .appbar.nd-hero .appbar-row { max-width: 1120px; margin-inline: auto; }
@@ -124,7 +141,9 @@ html.nd[data-theme="dark"] { --toast-bg: rgba(38, 48, 66, .94); --toast-ink: #f4
   html.nd .sd-row.tl strong { font-size: 17px; font-weight: 700; line-height: 1.45; }
   html.nd .sd-row.tl small { color: var(--muted); font-size: 13px; }
   html.nd .sd-row.tl small b { font-weight: 600; }
-  html.nd .sd-row.tl.done { opacity: .6; }
+  /* الحصة اللي خلصت: يبهت الإطار والخلفية فقط — النص يبقى مقروءًا */
+  html.nd .sd-row.tl.done { opacity: 1; background: color-mix(in srgb, var(--surface) 40%, transparent); border-color: color-mix(in srgb, var(--border) 60%, transparent); box-shadow: none; }
+  html.nd .sd-row.tl.done strong { color: var(--muted); }
   html.nd .sd-row.tl.now { border: 2px solid transparent; padding: 11px 15px; background: linear-gradient(var(--card), var(--card)) padding-box, var(--grad-primary) border-box; box-shadow: var(--glow); }
   html.nd .sd-row.tl.now small { color: var(--primary); font-weight: 600; }
   html.nd .sd-row.tl.cover { background: linear-gradient(135deg, var(--warning-soft), color-mix(in srgb, var(--warning-soft) 60%, var(--card))); border: 1px solid color-mix(in srgb, var(--warning) 16%, transparent); }
@@ -172,8 +191,17 @@ html.nd[data-theme="dark"] { --toast-bg: rgba(38, 48, 66, .94); --toast-ink: #f4
   html.nd .nd-home .add-card:hover { color: var(--text); border-color: var(--faint) !important; background: color-mix(in srgb, var(--card) 50%, transparent) !important; }
   html.nd .nd-home .challenge-card { margin-top: 14px; width: 100%; border-radius: 20px; padding: 14px 20px; background: var(--surface); border: 1px solid var(--border); color: var(--text); font: inherit; cursor: pointer; }
   html.nd .nd-home .challenge-card:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
-  html.nd .nd-home .version-line { margin-top: 28px; font-size: 12.5px; opacity: .7; }
+  html.nd .nd-home .version-line { margin-top: 24px; font-size: 12.5px; color: var(--muted); opacity: 1; }
   html.nd .nd-home .empty.card { border-radius: 24px; }
+
+  /* ---------- الصفحات الداخلية (التقارير، الإدارة، الإعدادات، القسم، بطاقة الطالب…): رأس شفاف فوق الخلفية،
+     يصير زجاجيًا عند التمرير، والعنوان على نفس حافة المحتوى ---------- */
+  html.nd .main:not(.desk-class) > .screen-enter > .appbar:not(.nd-hero) { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 1px solid transparent; box-shadow: none; transition: background-color .2s, border-color .2s; }
+  html.nd .main:not(.desk-class) > .screen-enter > .appbar:not(.nd-hero).scrolled { background: color-mix(in srgb, var(--card) 58%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4); border-bottom-color: var(--border); }
+  html.nd .main:not(.desk-class) > .screen-enter > .appbar:not(.nd-hero) .appbar-row { max-width: 980px; margin-inline: auto; padding-inline: 16px; min-height: 68px; }
+  html.nd .main:not(.desk-class) > .screen-enter:has(> .wrap.wide) > .appbar .appbar-row { max-width: 1120px; }
+  html.nd .main:not(.desk-class) > .screen-enter > .appbar:not(.nd-hero) h1 { font-size: 22px; font-weight: 700; }
+  html.nd .wrap.wide.dept { max-width: 1120px; }
 
   /* ---------- الأسطح العامة ---------- */
   html.nd .backdrop { background: var(--overlay); }
@@ -185,9 +213,10 @@ html.nd[data-theme="dark"] { --toast-bg: rgba(38, 48, 66, .94); --toast-ink: #f4
   html.nd .sheet .list-item { border-radius: 12px; }
   html.nd .sheet .list-item:is(button, a):hover { background: color-mix(in srgb, var(--chip) 80%, transparent); }
   html.nd .toast { background: var(--toast-bg); color: var(--toast-ink); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); border: 1px solid var(--tip-edge); border-radius: 14px; }
-  html.nd .toast.err { background: var(--error); color: #fff; }
+  html.nd .toast.err { background: var(--error); color: var(--on-error); }
   html.nd .toast.warn { background: var(--warning-soft); color: var(--warning); }
-  html.nd .toast button { background: rgba(255, 255, 255, .18); color: inherit; }
+  html.nd .toast button { background: rgba(255, 255, 255, .18); color: inherit; min-height: 44px; padding: 0 16px; border-radius: 12px; }
+  html.nd .toast.warn button { background: color-mix(in srgb, var(--warning) 14%, transparent); }
   html.nd :is(.input, .select, .textarea) { border-radius: 12px; background: var(--cell-bg); }
   html.nd :is(.input, .select, .textarea):focus { box-shadow: inset 0 0 0 1.5px var(--primary), 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent); }
   html.nd .chip[aria-selected="true"] { background: var(--grad-primary) border-box; color: var(--primary-ink); border-color: transparent; box-shadow: var(--glow); }

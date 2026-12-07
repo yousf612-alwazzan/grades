@@ -94,6 +94,28 @@ html.nd .card { background: var(--surface); border-color: var(--border); box-sha
   html.nd .main { position: relative; }
 }
 
+/* الحالات كخلفية (زر حذف، عدّاد الجرس، أرقام القسم، رسالة خطأ…): نص أبيض على الأحمر/الأخضر الغامق في الفاتح،
+   ونص داكن على الألوان الفاتحة في الداكن — حتى يبقى التباين ≥ ٤٫٥:١ */
+html.nd { --on-error: #fff; --on-success: #fff; --on-warning: #fff; }
+@media (prefers-color-scheme: dark) { html.nd:not([data-theme="light"]) { --on-error: #2a0d0a; --on-success: #04261a; --on-warning: #2a1a04; } }
+html.nd[data-theme="dark"] { --on-error: #2a0d0a; --on-success: #04261a; --on-warning: #2a1a04; }
+html.nd :is(.btn.danger, .bell-n, .dept-dotn.urgent, .toast.err) { color: var(--on-error); }
+html.nd .dept-dotn:not(.urgent) { color: var(--on-success); }
+html.nd .issue-mark { color: var(--on-warning); }
+
+/* عناصر النموذج الأصلية (مربعات الاختيار والدوائر والمنزلقات): بلون الأساسي لا الأزرق، وبحجم مريح للّمس */
+html.nd :is(input[type="checkbox"]:not(.switch), input[type="radio"], input[type="range"], progress) { accent-color: var(--primary); }
+html.nd :is(input[type="checkbox"]:not(.switch), input[type="radio"]) { min-width: 20px; min-height: 20px; }
+html.nd :is(.sb-row, .sec-row) input.check { width: 22px; height: 22px; flex: none; margin: 0; cursor: pointer; }
+html.nd .switch:checked { background: var(--grad-primary); }
+html.nd .switch:checked::after { background: var(--primary-ink); }
+
+/* شريط التمرير المحجوز (scrollbar-gutter): المتصفح يلوّنه بلون خلفية الصفحة فقط (بلا التدرّج)،
+   فنعطيه لونًا قريبًا من أطراف الخلفية بدل الأبيض/الأسود الصريح، ومسار التمرير شفاف */
+html.nd { background-color: #f0f3fc; scrollbar-color: var(--faint) transparent; }
+@media (prefers-color-scheme: dark) { html.nd:not([data-theme="light"]) { background-color: #111723; } }
+html.nd[data-theme="dark"] { background-color: #111723; }
+
 /* شاشة ضيقة: أيقونات الخلفية أصغر وأقل حتى لا تتزاحم مع المحتوى */
 @media (max-width: 899px) {
   html.nd .nd-decor .d1 { width: 140px; height: 140px; }

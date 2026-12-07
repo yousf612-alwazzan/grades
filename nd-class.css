@@ -26,31 +26,37 @@ html.nd[data-theme="dark"] {
 
 @media (min-width: 900px) {
   /* ---------- الإطار: الصفحة بطول الشاشة، والجدول وحده يتمرّر ---------- */
-  html.nd .main.desk-class > .screen-enter { width: 100%; max-width: 1184px; margin-inline: auto; padding: 22px 32px 0; }
-  html.nd .ndc-head { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 14px; }
-  html.nd .ndc-back { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; justify-content: center; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in srgb, var(--card) 80%, transparent); color: var(--text); }
+  html.nd .main.desk-class > .screen-enter { width: 100%; max-width: 1184px; margin-inline: auto; padding: 22px 32px 0; container: ndc / inline-size; }
+  /* الرأس شبكة: [رجوع | الاسم والعدد | الأسابيع] وتحتها سطر عنوان الدرس والإحصاءات بعرض الرأس كله (لا يُقصّ العنوان) */
+  html.nd .ndc-head { flex: none; position: relative; z-index: 6; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "back ttl weeks" ". sub sub"; align-items: center; gap: 4px 14px; margin-bottom: 14px; }
+  html.nd .ndc-back { grid-area: back; flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; justify-content: center; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in srgb, var(--card) 80%, transparent); color: var(--text); }
   html.nd .ndc-back svg.i { width: 20px; height: 20px; }
-  html.nd .ndc-ttl { flex: 1 1 300px; min-width: 0; }
-  html.nd .ndc-ttl h1 { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  html.nd .ndc-ttl h1 .cnt { font-size: 14px; font-weight: 400; color: var(--muted); margin-inline-start: 6px; }
-  html.nd .ndc-sub { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 14px; color: var(--muted); white-space: nowrap; }
-  html.nd .ndc-sub [data-save-state], html.nd .ndc-sub .cloud-chip { margin-inline-start: 6px; font-size: 12.5px; }
-  html.nd .ndc-stats { flex: none; display: inline-flex; align-items: baseline; gap: 6px; }
+  /* اسم الصف الطويل يلتف لسطرين بدل أن يُقص بجانب الأسابيع */
+  html.nd .ndc-head > h1 { grid-area: ttl; min-width: 0; margin: 0; font-size: 26px; font-weight: 700; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  html.nd .ndc-head > h1 .cnt { font-size: 14px; font-weight: 400; color: var(--muted); margin-inline-start: 6px; }
+  html.nd .ndc-head > .host-ctl { grid-column: 1 / -1; }
+  html.nd .ndc-sub { grid-area: sub; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; min-height: 24px; font-size: 14px; line-height: 24px; color: var(--muted); }
+  html.nd .ndc-sub [data-save-state] { margin-inline-start: 6px; font-size: 12.5px; white-space: nowrap; }
+  html.nd .ndc-stats { flex: none; display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+  html.nd .ndc-ltw + .ndc-stats::before { content: '·'; color: var(--faint); }
   html.nd .ndc-stats b { color: var(--text); font-weight: 700; }
   html.nd .ndc-stats .sep { color: var(--faint); }
   html.nd .ndc-ltw { flex: 0 1 auto; min-width: 0; display: flex; }
-  html.nd .nd-lt { border: 0; background: none; padding: 12px 0; margin: -12px 0; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: inherit; font-weight: 600; font-size: 14px; text-align: start; cursor: pointer; }
+  /* عنوان الدرس كاملًا (يلتف لسطر ثانٍ إن طال)، والإطار عند التركيز بحجم النص لا يقطع اسم الصف */
+  html.nd .nd-lt { border: 0; background: none; padding: 2px 6px; margin: -2px -6px; border-radius: 8px; min-width: 0; max-width: calc(100% + 12px); white-space: normal; overflow-wrap: anywhere; unicode-bidi: plaintext; line-height: 20px; color: var(--text); font: inherit; font-weight: 600; font-size: 14px; text-align: start; cursor: pointer; }
   html.nd .nd-lt:hover { color: var(--warm); }
+  html.nd .nd-lt:focus-visible { outline: 2px solid var(--text); outline-offset: 0; }
   html.nd .nd-lt.empty { color: var(--muted); font-weight: 400; text-decoration: underline dashed; text-decoration-color: var(--faint); text-underline-offset: 5px; }
   html.nd .nd-lt.empty:hover { color: var(--warm); text-decoration-color: currentColor; }
   /* أثناء كتابة العنوان: الإحصاءات تختفي مؤقتًا ليأخذ الحقل مساحته */
   html.nd .ndc-sub:has(.nd-lt-in) .ndc-stats { display: none; }
   html.nd .ndc-ltw:has(.nd-lt-in) { flex: 1 1 auto; }
-  html.nd .nd-lt-in { width: 280px; max-width: 100%; height: 32px; margin: -6px 0; padding: 0 10px; border-radius: 9px; border: 1.5px solid var(--primary); background: var(--cell-bg); color: var(--text); font: inherit; font-size: 14px; outline: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent); }
+  html.nd .nd-lt-in { box-sizing: border-box; width: min(520px, 100%); height: 34px; margin: -5px 0; padding: 0 12px; border-radius: 10px; border: 1.5px solid var(--primary); background: var(--cell-bg); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; line-height: normal; outline: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent); }
+  html.nd .nd-lt-in::placeholder { color: var(--muted); font-weight: 400; opacity: 1; }
 
   /* ---------- الأسابيع ---------- */
-  html.nd .nd-weeks { flex: none; margin-inline-start: auto; display: flex; align-items: center; gap: 4px; }
-  html.nd .nd-wk { width: 40px; height: 44px; padding: 0; border-radius: 11px; border: 1px solid var(--border); background: color-mix(in srgb, var(--card) 85%, transparent); color: var(--text); font: inherit; font-weight: 600; font-size: 15px; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+  html.nd .nd-weeks { grid-area: weeks; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  html.nd .nd-wk { width: 44px; height: 44px; padding: 0; border-radius: 11px; border: 1px solid var(--border); background: color-mix(in srgb, var(--card) 85%, transparent); color: var(--text); font: inherit; font-weight: 600; font-size: 15px; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
   html.nd .nd-wk:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--line-strong)); }
   html.nd .nd-wk.done { background: var(--success-soft); color: var(--success); border-color: transparent; }
   html.nd .nd-wk.part { background: var(--warning-soft); color: var(--warning); border-color: transparent; }
@@ -103,11 +109,11 @@ html.nd[data-theme="dark"] {
   html.nd .ndc-search .input::placeholder { color: var(--muted); opacity: 1; }
   html.nd .ndc-search .input::-webkit-search-cancel-button { display: none; }
   html.nd .ndc-search .vsep { flex: none; width: 1px; height: 22px; background: var(--line-strong); }
-  html.nd .nd-fbtn { display: grid; place-items: center; width: 40px; height: 36px; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer; }
+  html.nd .nd-fbtn { display: grid; place-items: center; width: 44px; height: 40px; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer; }
   html.nd .nd-fbtn:hover { background: var(--card); color: var(--text); }
   html.nd .nd-fbtn.on { background: var(--ndc-filter-bg); color: var(--ndc-filter-ink); box-shadow: var(--glow); }
   html.nd .nd-fbtn svg.i { width: 19px; height: 19px; }
-  html.nd .nd-fpill { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px 0 10px; border-radius: 999px; border: 0; background: var(--ndc-filter-soft); color: var(--warm); font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+  html.nd .nd-fpill { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px 0 12px; border-radius: 999px; border: 0; background: var(--ndc-filter-soft); color: var(--warm); font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
   html.nd .nd-fpill svg.i { width: 14px; height: 14px; }
   html.nd .nd-fpill:hover { filter: brightness(.97); }
   html.nd .nd-fmenu { width: 330px; }
@@ -131,10 +137,12 @@ html.nd[data-theme="dark"] {
   html.nd table.nd-grid thead th { position: sticky; top: 0; z-index: 2; background: var(--card); padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: center; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--muted); }
   html.nd table.nd-grid th small { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
   html.nd table.nd-grid td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: center; white-space: nowrap; background: none; transition: background .12s; }
-  html.nd table.nd-grid tbody tr:last-child td { border-bottom: 0; }
+  html.nd table.nd-grid tbody tr:last-child td { border-bottom: 0; padding-bottom: 12px; } /* آخر صف لا يلتصق بحافة الجدول المدوّرة */
   html.nd table.nd-grid tbody tr:hover td { background: var(--ndc-row-hover); }
-  html.nd table.nd-grid th.name, html.nd table.nd-grid td.name { position: static; text-align: start; padding-inline-start: 18px; min-width: 170px; white-space: normal; background: none; }
-  html.nd table.nd-grid thead th.name { background: var(--card); }
+  html.nd table.nd-grid th.name, html.nd table.nd-grid td.name { text-align: start; padding-inline-start: 18px; min-width: 170px; white-space: normal; }
+  html.nd table.nd-grid td.name { position: static; background: none; }
+  /* رأس عمود الاسم ملتصق بالأعلى مع باقي الرأس (لا التصاق أفقي) */
+  html.nd table.nd-grid thead th.name { position: sticky; top: 0; inset-inline-start: auto; z-index: 3; background: var(--card); }
   html.nd table.nd-grid .idx { width: 44px; color: var(--muted); padding-inline: 12px 4px; }
   html.nd table.nd-grid .stu-name { min-height: 40px; padding: 4px 0; font-size: 15.5px; font-weight: 600; color: var(--text); }
   html.nd table.nd-grid .stu-name:hover { color: var(--warm); text-decoration: underline; text-underline-offset: 4px; }
@@ -157,7 +165,7 @@ html.nd[data-theme="dark"] {
   html.nd table.nd-grid tr:hover .btn-full, html.nd table.nd-grid tr:focus-within .btn-full, html.nd table.nd-grid .btn-full:focus-visible { opacity: 1; }
   html.nd table.nd-grid tr.complete .btn-full, html.nd table.nd-grid tr.absent .btn-full { visibility: hidden; }
   @media (hover: none) { html.nd table.nd-grid .btn-full { opacity: 1; } } /* شاشات اللمس (آيباد): بلا تأشير */
-  html.nd table.nd-grid .abs-btn { width: 76px; min-width: 76px; min-height: 38px; height: 38px; padding: 0; border: 0; border-radius: 10px; background: var(--success-soft); color: var(--success); box-shadow: none; font-weight: 600; font-size: 14px; }
+  html.nd table.nd-grid .abs-btn { width: 76px; min-width: 76px; min-height: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px; background: var(--success-soft); color: var(--success); box-shadow: none; font-weight: 600; font-size: 14px; }
   html.nd table.nd-grid .abs-btn:hover { filter: brightness(.97); }
   html.nd table.nd-grid .abs-btn.on { background: var(--error-soft); color: var(--error); box-shadow: none; }
   html.nd table.nd-grid .star-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border: 0; border-radius: 12px; background: none; box-shadow: none; color: var(--faint); transition: color .15s, transform .15s; }
@@ -165,8 +173,8 @@ html.nd[data-theme="dark"] {
   html.nd table.nd-grid .star-btn:hover { transform: scale(1.12); color: color-mix(in srgb, var(--star) 55%, var(--faint)); }
   html.nd table.nd-grid .star-btn.on { color: var(--star); background: none; box-shadow: none; filter: drop-shadow(0 0 7px color-mix(in srgb, var(--star) 50%, transparent)); }
   /* الغائب: خاناته مخفية (تظهر إن وصلها المؤشر)، واسمه بالأحمر */
-  html.nd table.nd-grid tr.absent .score-input { opacity: 0; }
-  html.nd table.nd-grid tr.absent .score-input:focus { opacity: 1; }
+  /* خانات الغائب مخفية تمامًا: لا تُضغط ولا يصلها Tab (الغياب يُلغى من زر الحضور أو «الكل حاضر») */
+  html.nd table.nd-grid tr.absent .score-input, html.nd table.nd-grid tr.absent .cell-err { visibility: hidden; pointer-events: none; }
   html.nd table.nd-grid tr.absent .stu-name { color: var(--error); }
   html.nd table.nd-grid tr.flash td { animation: ndc-flash 1.2s ease-out; }
   @keyframes ndc-flash { from { background: var(--sel-bg); } }
@@ -184,7 +192,7 @@ html.nd[data-theme="dark"] {
   html.nd .nd-tip::after { content: attr(data-tip); position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); width: max-content; max-width: 260px; padding: 8px 12px; border-radius: 10px; background: var(--ndc-tip-bg); color: var(--ndc-tip-ink); border: 1px solid var(--ndc-tip-edge); font-size: 13px; font-weight: 400; line-height: 1.6; text-align: start; white-space: normal; box-shadow: var(--shadow-lg); pointer-events: none; z-index: 60; display: none; }
   html.nd .nd-tip:hover::after, html.nd .nd-tip:focus::after { display: block; }
   html.nd .nd-weeks .nd-tip::after, html.nd th.st .nd-tip::after, html.nd th.att .nd-tip::after { left: auto; right: auto; inset-inline-end: 0; transform: none; }
-  html.nd .ndc-ttl .nd-tip::after { left: auto; right: auto; inset-inline-start: 0; transform: none; }
+  html.nd .ndc-sub .nd-tip::after { left: auto; right: auto; inset-inline-start: 0; transform: none; }
 
   /* ---------- بطاقة الطالب: نافذة زجاجية في الوسط ---------- */
   html.nd .sheet.nd-stu { width: min(560px, 92vw); max-width: 560px; max-height: 88vh; padding: 26px 28px; border-radius: 28px; background: linear-gradient(160deg, var(--glass-strong), var(--glass)); -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6); border: 1px solid var(--glass-edge); box-shadow: var(--shadow-lg); color: var(--text); }
@@ -225,4 +233,38 @@ html.nd[data-theme="dark"] {
   html.nd table.nd-grid td, html.nd table.nd-grid th { padding-inline: 5px; }
   html.nd table.nd-grid .score-input { width: 52px; min-width: 52px; max-width: 52px; }
   html.nd table.nd-grid th.name, html.nd table.nd-grid td.name { min-width: 140px; padding-inline-start: 12px; }
+}
+
+/* بحسب العرض المتاح فعلًا للصفحة (يتغير مع اللوحة الجانبية): container «ndc» = محتوى شاشة الصف */
+@media (min-width: 900px) {
+  /* الأسابيع لا تتسع بجانب الاسم: تنزل لسطر خاص تحت عنوان الدرس */
+  @container ndc (max-width: 960px) {
+    html.nd .ndc-head { grid-template-columns: 44px minmax(0, 1fr); grid-template-areas: "back ttl" ". sub" "weeks weeks"; }
+    html.nd .nd-weeks { justify-self: start; margin-top: 6px; }
+  }
+  /* الجدول يتسع بلا تمرير أفقي: خانات وأزرار أضيق، و«كامل» أيقونة فقط، والعناوين تلتف */
+  @container ndc (max-width: 1000px) {
+    html.nd table.nd-grid td, html.nd table.nd-grid th { padding-inline: 3px; }
+    html.nd table.nd-grid thead th { white-space: normal; font-size: 12.5px; line-height: 1.35; padding-block: 8px; }
+    html.nd table.nd-grid .idx { width: 30px; padding-inline: 8px 2px; }
+    html.nd table.nd-grid th.name, html.nd table.nd-grid td.name { min-width: 112px; padding-inline-start: 6px; }
+    html.nd table.nd-grid .stu-name { font-size: 15px; overflow-wrap: anywhere; }
+    html.nd table.nd-grid .score-input { width: 48px; min-width: 48px; max-width: 48px; }
+    html.nd table.nd-grid td.total { min-width: 0; }
+    html.nd table.nd-grid td.total .tot-v { min-width: 26px; }
+    html.nd table.nd-grid .btn-full { font-size: 0; gap: 0; padding: 0 7px; margin-inline-start: 2px; }
+    html.nd table.nd-grid .abs-btn { width: 66px; min-width: 66px; font-size: 13px; }
+    html.nd table.nd-grid .star-btn { width: 44px; min-width: 44px; }
+  }
+  /* أضيق عرض (‎~900px مع اللوحة): الأسابيع في سطر واحد، وعمود الاسم والحضور أضيق */
+  @container ndc (max-width: 700px) {
+    html.nd .nd-weeks { gap: 3px; }
+    html.nd .nd-wk { width: 40px; }
+    html.nd .nd-wk.wide { padding: 0 9px; }
+    html.nd .nd-weeks > .nd-tip { display: none; }
+    html.nd table.nd-grid th.name, html.nd table.nd-grid td.name { min-width: 96px; }
+    html.nd table.nd-grid .score-input { width: 46px; min-width: 46px; max-width: 46px; }
+    html.nd table.nd-grid .abs-btn { width: 60px; min-width: 60px; font-size: 12.5px; }
+    html.nd table.nd-grid .star-btn { width: 40px; min-width: 40px; }
+  }
 }

@@ -1158,6 +1158,7 @@ function markDirty(classId) {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flushSave, CONFIG.saveDebounceMs);
   setTimeout(syncFilter, 0);
+  ndRailDotsSoon();
 }
 async function flushSave() {
   const ids = [...S.dirty];
@@ -1455,7 +1456,7 @@ function ndRailHTML({ items, foot, sideBtn, mini }) {
   const stTxt = { done: tr('الأسبوع مكتمل'), part: tr('الأسبوع ناقص'), none: tr('ما بدأ') };
   const clsBtns = S.classes.map((c) => {
     const s = ndWeekStat(c, w);
-    return `<button type="button" class="tab rail-cls" data-act="rail-class" data-id="${esc(c.id)}" ${curCls === c.id ? 'aria-current="page"' : ''} title="${esc(c.label)}"><span class="tab-label">${esc(c.label)}</span><span class="dot ${s.st}" role="img" aria-label="${esc(stTxt[s.st])}"></span></button>`;
+    return `<button type="button" class="tab rail-cls" data-act="rail-class" data-id="${esc(c.id)}" ${curCls === c.id ? 'aria-current="page"' : ''} title="${esc(c.label)}"><span class="tab-ico rc-ico">${icon('users')}</span><span class="tab-label">${esc(c.label)}</span><span class="dot ${s.st}" role="img" aria-label="${esc(stTxt[s.st])}"></span></button>`;
   }).join('');
   const others = items.filter(([n]) => n !== 'home' && !(n === 'live' && ((DESK_WEB && WIDE.matches) || (C.role === 'head' && C.session)))).map(([n, ic, label]) => navBtn(n, icon(ic), label)).join('');
   const name = String(S.settings.teacher || (C.session && C.session.u) || '').trim();
@@ -1477,6 +1478,25 @@ function ndRailHTML({ items, foot, sideBtn, mini }) {
       ${nC ? `<div class="rail-label">${esc(tr('صفوفي'))}${ndHint(tr('النقطة جنب الصف: أخضر = الأسبوع مكتمل، برتقالي = ناقص، رمادي = ما بدأ'))}</div>${clsBtns}` : ''}
       <div class="rail-label">${esc(tr('أخرى'))}</div>${others}${sideBtn}</nav>
     <div class="rail-bottom">${me}${acct}<div class="rail-foot">${foot}</div></div>`;
+}
+/** نقاط حالة الصفوف في القائمة بعد الرصد: تحديث خفيف (أصناف النقاط فقط، بلا إعادة رسم) بعد توقف الكتابة */
+let ndDotsTimer = 0;
+function ndRailDotsSoon() {
+  if (!ND) return;
+  clearTimeout(ndDotsTimer);
+  ndDotsTimer = setTimeout(() => {
+    const btns = document.querySelectorAll('#rail .rail-cls[data-id]');
+    if (!btns.length) return;
+    const w = ndWeek();
+    const stTxt = { done: tr('الأسبوع مكتمل'), part: tr('الأسبوع ناقص'), none: tr('ما بدأ') };
+    btns.forEach((b) => {
+      const c = cls(b.dataset.id); const dot = b.querySelector('.dot');
+      if (!c || !dot) return;
+      const st = ndWeekStat(c, w).st;
+      if (dot.classList.contains(st)) return;
+      dot.className = `dot ${st}`; dot.setAttribute('aria-label', stTxt[st]);
+    });
+  }, 450);
 }
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act="rail-class"], [data-act="theme-flip"], [data-act="lesson-eye"]');
@@ -2750,10 +2770,10 @@ function ClassScreen(p) {
     ndOpen = null;
     return `<div class="ndc-head">
       <button type="button" class="btn ndc-back" data-act="back" aria-label="${tr('رجوع')}" title="${tr('رجوع')}">${icon('back')}</button>
-      <div class="ndc-ttl"><h1><bdi>${esc(c.label)}</bdi> <small class="cnt">${students(n)}</small></h1>
-        <div class="ndc-sub">${typeof p.tab === 'number' ? `<span class="ndc-ltw" id="nd-lt">${ndLessonBtn(d, p.tab)}</span>` : ''}<span class="ndc-stats" id="nd-stats">${ndStatsHTML(c, d, p.tab)}</span>${C.session ? cloudChip() : '<span data-save-state></span>'}</div>
-        <span id="week-status" class="hdr-status" hidden>${statusNow}</span></div>
+      <h1 title="${esc(c.label)}"><bdi>${esc(c.label)}</bdi> <small class="cnt">${students(n)}</small></h1>
       ${ndWeeksHTML(c, d, p.tab)}
+      <div class="ndc-sub">${typeof p.tab === 'number' ? `<span class="ndc-ltw" id="nd-lt">${ndLessonBtn(d, p.tab)}</span>` : ''}<span class="ndc-stats" id="nd-stats">${ndStatsHTML(c, d, p.tab)}</span>${C.session ? '' : '<span data-save-state></span>'}</div>
+      <span id="week-status" class="hdr-status" hidden>${statusNow}</span>
       ${REMOTE ? `<div class="host-ctl" data-host>${hostCtlHTML()}</div>` : ''}
     </div>${takenHTML}${body}`;
   }
@@ -2868,7 +2888,7 @@ function ndStatsHTML(c, d, w) {
   const sep = '<span class="sep" aria-hidden="true">·</span>';
   const avgFin = ndMean(totals);
   if (w === 'fin') {
-    return `${sep}<span>${tr('اكتمل النهائي')} <b class="num">${ar(totals.length)}/${ar(n)}</b></span>${sep}<span>${tr('المتوسط')} <b class="num">${fmt(avgFin)}</b>${ndTip(tr('متوسط المجموع النهائي للصف من ١٠٠'))}</span>`;
+    return `<span>${tr('اكتمل النهائي')} <b class="num">${ar(totals.length)}/${ar(n)}</b></span>${sep}<span>${tr('المتوسط')} <b class="num">${fmt(avgFin)}</b>${ndTip(tr('متوسط المجموع النهائي للصف من ١٠٠'))}</span>`;
   }
   let filled = 0; let abs = 0;
   c.names.forEach((_, i) => {
@@ -2879,7 +2899,7 @@ function ndStatsHTML(c, d, w) {
   // قبل اكتمال أي مجموع نهائي: متوسط مجموع هذا الأسبوع (من ٢٠) بدل «—»
   const avg = totals.length ? avgFin : wk;
   const avgTip = totals.length ? tr('متوسط المجموع النهائي للصف من ١٠٠') : T`متوسط مجموع هذا الأسبوع من ${ar(CONFIG.itemMax * ITEMS)} للطلاب المكتملين`;
-  return `${sep}<span>${tr('الرصد')} <b class="num">${ar(pct)}%</b>${ndTip(tr('كم خانة رُصدت من درجات هذا الأسبوع (الغائب يُحسب مرصودًا)'))}</span>${sep}<span>${tr('المتوسط')} <b class="num">${fmt(avg)}</b>${ndTip(avgTip)}</span>${sep}<span>${tr('غياب')} <b class="num">${ar(abs)}</b></span>`;
+  return `<span>${tr('الرصد')} <b class="num">${ar(pct)}%</b>${ndTip(tr('كم خانة رُصدت من درجات هذا الأسبوع (الغائب يُحسب مرصودًا)'))}</span>${sep}<span>${tr('المتوسط')} <b class="num">${fmt(avg)}</b>${ndTip(avgTip)}</span>${sep}<span>${tr('غياب')} <b class="num">${ar(abs)}</b></span>`;
 }
 function paintNdHead() {
   const r = route();
@@ -6386,6 +6406,34 @@ document.addEventListener('keydown', (e) => {
     below();
   }
 });
+// التصميم الجديد (جدول الكمبيوتر): الضغط بالفأرة على خانة يحدد ما فيها، فالكتابة تستبدل الدرجة (مثل Tab/Enter/الأسهم) ولا تُلحق بها
+let ndMouseCell = null;
+document.addEventListener('mousedown', (e) => {
+  const t = e.target;
+  ndMouseCell = t && t.matches && t.matches('tr.nd-row input[data-score]') && document.activeElement !== t ? t : null;
+}, true);
+document.addEventListener('click', (e) => {
+  const t = ndMouseCell;
+  ndMouseCell = null;
+  if (t && e.target === t && document.activeElement === t) t.select();
+}, true);
+// رسالة خطأ قديمة (بقيت بعد إرجاع القيمة المرفوضة) تختفي عند العودة للخانة
+document.addEventListener('focusin', (e) => {
+  const t = e.target;
+  if (!t || !t.matches || !t.matches('tr.nd-row input[data-score]:not(.bad)')) return;
+  const errEl = t.parentElement.querySelector('[data-err]');
+  if (errEl && errEl.textContent) errEl.textContent = '';
+});
+// الأرقام الهندية/الفارسية والفاصلة العربية تظهر في الخانة كباقي الخانات (1 2 3 و.) أثناء الكتابة
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (!t || !t.matches || !t.matches('tr.nd-row input[data-score]')) return;
+  const v = t.value.replace(/[٠-٩]/g, (x) => String(x.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (x) => String(x.charCodeAt(0) - 0x06F0)).replace(/[٫،,]/g, '.');
+  if (v === t.value) return;
+  const pos = t.selectionStart;
+  t.value = v;
+  try { t.setSelectionRange(pos, pos); } catch { /* */ }
+}, true);
 // قيمة مرفوضة (مثل ٧ من ٥، أو ١٥ من ١٠) لا تبقى في الخانة بعد الخروج منها: نرجع الدرجة التي كانت قبل الكتابة
 // (حتى لا يبقى «١» من أول حرف في «١٥») ونُبقي رسالة الخطأ
 const scoreOf = (t) => {

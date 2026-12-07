@@ -1815,4 +1815,5 @@ export default {
   "صفوفي": "My classes",
   "صفحة دخول جديدة على الكمبيوتر بالتصميم الجديد، ورمز QR صار خلف زر «بدون حساب؟»": "A new sign-in page on the computer with the new design; the QR code is now behind a “No account?” button",
   "تصميم جديد للكمبيوتر: قائمة جانبية، صفحة «اليوم»، وصفحة الصف بشريط أدوات والفلتر داخل البحث": "New computer design: side menu, a “Today” page, and a class page with a toolbar and the filter inside search",
+  "تحسينات التصميم الجديد: جدول الصف وعنوان الدرس، وصفحة رمز الربط، ووضوح الألوان في الوضع الداكن": "New design improvements: class table and lesson title, the pairing code page, and clearer colors in dark mode",
 };
