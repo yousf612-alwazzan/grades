@@ -120,11 +120,13 @@ function finalsMeta() {
 const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
 function effectiveTheme() { return ui.theme || (mqDark.matches ? 'dark' : 'light'); }
 function applyTheme() {
+  const lt = document.getElementById('lg-theme');
   if (ui.theme) document.documentElement.dataset.theme = ui.theme;
   else delete document.documentElement.dataset.theme;
   const dark = effectiveTheme() === 'dark';
   $('btn-theme').innerHTML = btnHtml(dark ? I.sun : I.moon, dark ? tr('فاتح') : tr('داكن'));
   $('btn-theme').setAttribute('aria-label', dark ? tr('التبديل إلى المظهر الفاتح') : tr('التبديل إلى المظهر الداكن'));
+  if (lt) { lt.innerHTML = dark ? I.sun : I.moon; lt.setAttribute('aria-label', dark ? tr('التبديل إلى المظهر الفاتح') : tr('التبديل إلى المظهر الداكن')); lt.title = lt.getAttribute('aria-label'); }
   if (offerCode) drawFrame();
 }
 mqDark.addEventListener?.('change', applyTheme);
@@ -354,7 +356,8 @@ function switchViewLang(l) {
   for (const k of Object.keys(dateFmts)) delete dateFmts[k];
   translateStatic(document.body);
   paintVerNote();
-  const b = $('btn-lang'); if (b) b.textContent = l === 'en' ? 'العربية' : 'English';
+  for (const id of ['btn-lang', 'lg-lang']) { const b = $(id); if (b) b.textContent = l === 'en' ? 'العربية' : 'English'; }
+  applyTheme();
   renderPill();
   if (ui.screen === 'pair' && offerCode && link && link.relayState) onRelay(link.relayState);
   if (hello) renderHeader();
@@ -413,7 +416,20 @@ function setScreen(s) {
   $('screen-live').classList.toggle('ended', ui.ended);
   $('class-info').hidden = !connected || !hello || s === 'manage' || !hello.classLabel;
   $('pair-status').hidden = s !== 'pair';
+  paintLogin();
   renderPill();
+}
+// صفحة الدخول تغطي صفحة الربط حتى يطلب المعلم رمز QR (أو يتصل جوال)
+let qrMode = !CLOUD || E2E || params.has('qr');
+function paintLogin() {
+  const el = $('screen-login'); if (!el) return;
+  const on = !qrMode && ui.screen === 'pair';
+  el.hidden = !on;
+  document.body.classList.toggle('auth', on);
+}
+function showLogin(on) {
+  qrMode = !on; closeModals(); paintLogin();
+  if (on) { $('lg-err').hidden = true; try { $('lg-u').value = $('lg-u').value || localStorage.getItem('gfu-cloud-last') || ''; } catch { /* */ } setTimeout(() => ($('lg-u').value ? $('lg-p') : $('lg-u')).focus(), 30); }
 }
 
 // ---------- الرسائل ----------
@@ -1258,7 +1274,7 @@ function openModal(id) {
 }
 function closeModals() {
   clearInterval(mqrTimer);
-  for (const id of ['modal-qr', 'modal-login']) {
+  for (const id of ['modal-qr']) {
     const m = $(id);
     m.classList.remove('open');
     m.hidden = true;
@@ -1276,16 +1292,22 @@ function bind() {
   $('btn-soft-qr').addEventListener('click', () => { openModal('modal-qr'); paintResumeQR(); });
   // تسجيل الدخول بالحساب (معلمو الآيفون): النافذة فوق صفحة الربط، وننتقل للتطبيق فقط بعد دخول صحيح
   if (!CLOUD) $('btn-account').hidden = true;
-  $('btn-account').addEventListener('click', () => {
-    openModal('modal-login');
-    $('lg-err').hidden = true;
-    try { $('lg-u').value = localStorage.getItem('gfu-cloud-last') || ''; } catch { /* */ }
-    setTimeout(() => ($('lg-u').value ? $('lg-p') : $('lg-u')).focus(), 30);
+  $('btn-account').addEventListener('click', () => showLogin(true));
+  $('lg-qr').addEventListener('click', () => showLogin(false));
+  $('lg-lang').addEventListener('click', () => switchViewLang(curLang() === 'en' ? 'ar' : 'en'));
+  $('lg-theme').addEventListener('click', () => { ui.theme = effectiveTheme() === 'dark' ? 'light' : 'dark'; applyTheme(); });
+  $('lg-eye').addEventListener('click', () => {
+    const p = $('lg-p'); const show = p.type === 'password'; p.type = show ? 'text' : 'password';
+    const b = $('lg-eye'); b.setAttribute('aria-pressed', String(show));
+    const lbl = show ? tr('إخفاء كلمة السر') : tr('إظهار كلمة السر'); b.setAttribute('aria-label', lbl); b.title = lbl;
   });
+  $('lg-forgot').addEventListener('click', () => { const h = $('lg-hint'); h.hidden = !h.hidden; $('lg-forgot').setAttribute('aria-expanded', String(!h.hidden)); });
+  $('login-form').addEventListener('input', () => { if (!$('lg-err').hidden) { $('lg-err').hidden = true; $('login-form').classList.remove('bad'); } });
   $('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const err = (m) => { $('lg-err').textContent = m; $('lg-err').hidden = false; };
+    const err = (m) => { const c = $('login-form'); $('lg-err').textContent = m; $('lg-err').hidden = false; c.classList.add('bad'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); };
     const user = $('lg-u').value; const pass = $('lg-p').value;
+    if (!user.trim() || !pass) return err(tr('اكتب اسم المستخدم وكلمة السر.'));
     if (!USER_RE.test(normUser(user))) return err(tr('اسم المستخدم: أحرف إنجليزية صغيرة وأرقام فقط (٣ أحرف على الأقل).'));
     const btn = $('lg-go'); btn.disabled = true; btn.textContent = tr('جارٍ التحقق…');
     try {
@@ -1389,6 +1411,7 @@ function bind() {
     if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) { if (e.key === 'Escape') closeModals(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Escape') { if (!$('drawer').hidden) closeDrawer(); else closeModals(); return; }
+    if (!$('screen-login').hidden) return;
     if (e.key === 'f' || e.key === 'F' || e.key === 'ف') { e.preventDefault(); toggleFull(); return; }
     if (ui.screen === 'pair') return;
     if (e.key === '+' || e.key === '=') { e.preventDefault(); setZoom(ui.zoom + 0.1); }

@@ -134,22 +134,40 @@
   <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
   <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden></aside>
 
-  <!-- تسجيل الدخول بالحساب (فوق صفحة الربط؛ لا ندخل التطبيق إلا ببيانات صحيحة) -->
-  <div class="modal-backdrop" id="modal-login" hidden>
-    <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="login-title">
-      <div class="modal-head">
-        <h2 id="login-title">تسجيل الدخول</h2>
-        <button class="btn ghost icon-only" type="button" data-close aria-label="إغلاق"></button>
-      </div>
-      <p class="muted">درجاتك تُشفَّر بكلمة سرك — وعلى هذا الكمبيوتر لا يُحفظ شيء، وتخرج تلقائيًا بعد ساعة ونصف.</p>
-      <form id="login-form" class="login-form" autocomplete="on">
-        <label class="lf"><span>اسم المستخدم</span><input id="lg-u" dir="ltr" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
-        <label class="lf"><span>كلمة السر</span><input id="lg-p" dir="ltr" type="password" name="password" autocomplete="current-password" required></label>
-        <p class="field-error" id="lg-err" role="alert" hidden></p>
-        <div class="modal-actions"><button class="btn primary big" type="submit" id="lg-go">دخول</button></div>
-        <p class="muted lf-help">نسيت اسم المستخدم أو كلمة السر؟ اسم المستخدم مكتوب في جوالك (الإعدادات ← الحساب والمزامنة)، وكلمة السر يرجّعها لك مسؤول التطبيق.</p>
-      </form>
+  <!-- صفحة الدخول (التصميم الجديد): أول ما يفتح الكمبيوتر. رمز QR مخفي خلف زر «بدون حساب؟» لمعلمي تطبيق الجوال بلا حساب -->
+  <div class="vlogin" id="screen-login" hidden>
+    <div class="decor" aria-hidden="true">
+      <svg class="d1" viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.2V16c0 1.6 2.7 3 6 3s6-1.4 6-3v-4.8"/><path d="M22 9v6"/></svg>
+      <svg class="d2" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>
+      <svg class="d3" viewBox="0 0 24 24"><path d="M12 6.5c-2-1.5-5-2-8-1.5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5z"/><path d="M12 6.5v13"/></svg>
+      <svg class="d4" viewBox="0 0 24 24"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14.5 6.5l3 3"/></svg>
+      <svg class="d5" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.3 1 2.1h5c0-.8.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>
     </div>
+    <div class="lg-top">
+      <button class="lg-tbtn" id="lg-lang" type="button">English</button>
+      <button class="lg-tbtn lg-theme" id="lg-theme" type="button" title="المظهر" aria-label="المظهر"></button>
+    </div>
+    <form class="lg-card" id="login-form" autocomplete="on" novalidate>
+      <div class="lg-head">
+        <div class="lg-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.2V16c0 1.6 2.7 3 6 3s6-1.4 6-3v-4.8"/><path d="M22 9v6"/></svg></div>
+        <h1>متابعة الدرجات</h1>
+        <p>سجّل دخولك بحسابك — جهاز المدرسة</p>
+      </div>
+      <label class="lg-label" for="lg-u">اسم المستخدم</label>
+      <div class="lg-field" dir="ltr"><input id="lg-u" dir="ltr" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+      <label class="lg-label" for="lg-p">كلمة السر</label>
+      <div class="lg-field" dir="ltr"><input id="lg-p" dir="ltr" type="password" name="password" autocomplete="current-password"><button type="button" class="lg-eye" id="lg-eye" aria-label="إظهار كلمة السر" title="إظهار كلمة السر" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+      <p class="lg-err" id="lg-err" role="alert" hidden></p>
+      <button class="lg-go" type="submit" id="lg-go">دخول</button>
+      <div class="lg-forgot">
+        <button type="button" class="lg-link" id="lg-forgot" aria-expanded="false" aria-controls="lg-hint">نسيت اسم المستخدم أو كلمة السر؟</button>
+        <p class="lg-hint" id="lg-hint" hidden>اسم المستخدم مكتوب في جوالك (الإعدادات ← الحساب والمزامنة)، وكلمة السر يرجّعها لك مسؤول التطبيق.</p>
+      </div>
+      <div class="lg-qr-wrap">
+        <button type="button" class="lg-qr-btn" id="lg-qr"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/></svg><span>بدون حساب؟ اعرض رمز QR للجوال</span></button>
+      </div>
+      <p class="lg-note"><span class="lg-bang" aria-hidden="true">!</span><span>جهاز مشترك: ما ينحفظ شي عليه، وتطلع تلقائيًا مع نهاية حصتك (تقدر تمدد ربع ساعة)، أو بعد ساعة ونصف إذا دخلت خارج حصتك</span></p>
+    </form>
   </div>
 
   <!-- رمز الكمبيوتر أثناء غياب الجوال (للتصوير من جديد، مثل الآيفون بعد إعادة التشغيل) -->

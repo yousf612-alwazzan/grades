@@ -1729,4 +1729,12 @@ export default {
   "تم التراجع — ما عدا {} تغيّر اسمهم أو ترتيبهم؛ راجع درجاتهم بنفسك": "Undone — except {} whose name or order changed; check their grades yourself",
   "إصلاحات مهمة: الشعبة المحجوزة ما ينكتب فوقها، واسم المعلم ما ينمسح عند الدخول من الكمبيوتر، وإلغاء الغياب يرجّع الدرجات": "Important fixes: a reserved section can't be overwritten, the teacher name isn't erased when signing in on a computer, and removing an absence brings the grades back",
   "تحسينات: الكتابة مع الفلاتر، و«تراجع» بعد «الكل 5»، والعجلة، والكشوف، وشاشة العرض بعد إعادة التحميل": "Improvements: typing with filters, undo after “All 5”, the wheel, printed reports, and the display screen after a reload",
+  "سجّل دخولك بحسابك — جهاز المدرسة": "Sign in with your account — school computer",
+  "اسم المستخدم مكتوب في جوالك (الإعدادات ← الحساب والمزامنة)، وكلمة السر يرجّعها لك مسؤول التطبيق.": "Your username is shown on your phone (Settings ← Account & sync), and the app admin can reset your password.",
+  "بدون حساب؟ اعرض رمز QR للجوال": "No account? Show a QR code for your phone",
+  "جهاز مشترك: ما ينحفظ شي عليه، وتطلع تلقائيًا مع نهاية حصتك (تقدر تمدد ربع ساعة)، أو بعد ساعة ونصف إذا دخلت خارج حصتك": "Shared computer: nothing is saved here, and you are signed out automatically when your lesson ends (you can extend 15 minutes), or after an hour and a half if you sign in outside your lesson",
+  "إظهار كلمة السر": "Show password",
+  "إخفاء كلمة السر": "Hide password",
+  "اكتب اسم المستخدم وكلمة السر.": "Enter your username and password.",
+  "صفحة دخول جديدة على الكمبيوتر بالتصميم الجديد، ورمز QR صار خلف زر «بدون حساب؟»": "A new sign-in page on the computer with the new design; the QR code is now behind a “No account?” button",
 };
