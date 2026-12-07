@@ -10,7 +10,8 @@ import { DAYS, SCHOOL_DAYS, REMIND_CHOICES, sanitizeSchedule, sortSchedule, next
 import { sanitizeTimetable, entriesFor, unmatchedClasses } from './timetable.js';
 import {
   WEEKS, ALL_WEEKS, isExtraWeek, ITEMS, MAX_STUDENTS, parseScore, fmt, emptyClassData, getItems, setItem, getFin, setFin,
-  getWeekMeta, setWeekMeta, weekTotal, periodScore, formative, finalTotal, studentSummary,
+  getWeekMeta, setWeekMeta, weekTotal, formative, finalTotal, studentSummary,
+  countedWeeks, convertedCriteria, missingForOfficial, getSlots, SLOT_OF, WEIGHTS, REPORT_ORDER, WEEK_MAX, FORMATIVE_MAX, TOTAL_MAX,
   studentComplete, weekRemaining, weekComplete, finalsRemaining, firstIncompleteWeek, progress,
   studentCardText, cleanNames, arCompare, remapData, nameKey, topStars,
   isAbsent, setAbsent, absenceCount, getNotes, addNote, deleteNote, normalizeDigits,
@@ -61,7 +62,7 @@ function remoteStore(base) {
       const m = await firstState;
       const grades = {};
       for (const [id, g] of Object.entries(m.grades || {})) grades[id] = base.sanitizeClassData(g);
-      return { classes: Array.isArray(m.classes) ? m.classes : [], settings: { ...CONFIG.defaultSettings, ...(m.settings || {}), tourDone: true }, grades, meta: { persist: 'granted', lastBackupAt: m.lastBackupAt || null, schema: 3 } };
+      return { classes: Array.isArray(m.classes) ? m.classes : [], settings: { ...CONFIG.defaultSettings, ...(m.settings || {}), tourDone: true }, grades, meta: { persist: 'granted', lastBackupAt: m.lastBackupAt || null, schema: 4 } };
     },
     async saveClasses(c) { post({ type: 'put-classes', classes: c }); },
     async saveGrades(id, d) { post({ type: 'put-grades', id, data: d }); },
@@ -1090,6 +1091,11 @@ function softRender() {
 document.addEventListener('focusout', () => { if (S.pendingRender) { S.pendingRender = false; setTimeout(() => whenIdle(() => { if (!document.activeElement || !document.activeElement.matches('input, textarea, select')) render(); }), 50); } });
 
 const CRIT = CONFIG.criteria.map((c) => ({ ...c, label: trCrit(c.label), short: trCrit(c.short) }));
+// رصد ٤٠: البنود بعد التحويل (السلوك ٥، المشاركة ١٠، التطبيق ٢٥) بترتيب التقارير — k = فهرس البند في CRIT
+const CONV = REPORT_ORDER.map((k) => ({ k, label: CRIT[k].label, short: CRIT[k].short, max: WEIGHTS[k] }));
+const convCells = (d, i, cls = 'num muted-v') => { const cv = convertedCriteria(d, i); return CONV.map((x) => `<td class="${cls}" data-conv="${x.k}">${fmt(cv[x.k])}</td>`).join(''); };
+/** يحدّث خانات البنود المحوّلة [data-conv] داخل عنصر بعد تعديل درجة */
+const paintConv = (el, d, i) => { if (!el) return; const cv = convertedCriteria(d, i); el.querySelectorAll('[data-conv]').forEach((x) => { x.textContent = fmt(cv[+x.dataset.conv]); }); };
 const FINS = CONFIG.finals.map((f) => ({ ...f, label: trCrit(f.label), short: f.short ? trCrit(f.short) : f.short }));
 const WIDE = window.matchMedia('(min-width: 900px)');
 const ASIDE = window.matchMedia('(min-width: 1181px)'); // عرض بطاقة الطالب بجانب الجدول
@@ -1113,7 +1119,7 @@ const cls = (id) => S.classes.find((c) => c.id === id);
 const dataOf = (id) => (S.grades[id] ||= emptyClassData());
 const uid = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const route = () => S.stack[S.stack.length - 1] || { name: 'home', p: {} };
-const ROOTS = ['home', 'dept', 'reports', 'live', 'tools', 'settings'];
+const ROOTS = ['home', 'dept', 'reports', 'live', 'tools', 'settings', 'classes']; // classes: تبويب «صفوفي» في تصميم الجوال الجديد فقط
 
 function hasAnyGrades() {
   return S.classes.some((c) => progress(dataOf(c.id), c.names.length).filled > 0);
@@ -1309,7 +1315,7 @@ function render({ scrollTop = false } = {}) {
     renderNav();
     return;
   }
-  const screens = { dept: Dept, school: School, schedule: Schedule, home: Home, reports: Reports, tools: Tools, class: ClassScreen, student: StudentScreen, editor: Editor, settings: Settings, live: Live, transferOut: TransferOut, transferIn: TransferIn, guide: Guide };
+  const screens = { dept: Dept, school: School, schedule: Schedule, home: Home, reports: Reports, tools: Tools, class: ClassScreen, student: StudentScreen, editor: Editor, settings: Settings, live: Live, transferOut: TransferOut, transferIn: TransferIn, guide: Guide, classes: ClassesM };
   const fn = screens[r.name] || Home;
   const isRoot = ROOTS.includes(r.name);
   main().className = 'main' + (isRoot ? '' : ' no-tabbar') + (r.name === 'class' && WIDE.matches && cls(r.p.id) && cls(r.p.id).names.length ? ' desk-class' : '');
@@ -1345,7 +1351,7 @@ function renderNav() {
   const cur = ROOTS.includes(route().name) ? route().name : (S.stack[0] || {}).name;
   const items = [['home', 'users', tr('الصفوف')], ...(C.role === 'head' && C.session ? [['dept', 'shield', tr('القسم')]] : []), ['reports', 'sheet', tr('التقارير')], ['live', 'monitor', REMOTE ? tr('عرض للطلاب') : IOS_WEB ? tr('الكمبيوتر') : tr('العرض')], ['tools', 'bolt', tr('الإدارة')], ['settings', 'gear', tr('الإعدادات')]];
   // رئيس القسم: بلا «الكمبيوتر/العرض» (يتابع من «القسم»)، والكمبيوتر بلا «العرض»
-  const btns = items.filter(([n]) => !(n === 'live' && ((DESK_WEB && WIDE.matches) || (C.role === 'head' && C.session)))).map(([n, ic, label]) => `<button type="button" class="tab" data-act="nav" data-to="${n}" ${cur === n ? 'aria-current="page"' : ''} title="${esc(label)}"><span class="tab-ico">${icon(ic)}</span><span class="tab-label">${label}</span></button>`).join('');
+  const btns = ND_M && !REMOTE ? ndmTabs(cur) : items.filter(([n]) => !(n === 'live' && ((DESK_WEB && WIDE.matches) || (C.role === 'head' && C.session)))).map(([n, ic, label]) => `<button type="button" class="tab" data-act="nav" data-to="${n}" ${cur === n ? 'aria-current="page"' : ''} title="${esc(label)}"><span class="tab-ico">${icon(ic)}</span><span class="tab-label">${label}</span></button>`).join('');
   document.getElementById('tabbar').innerHTML = btns;
   document.getElementById('tabbar').classList.toggle('six', (btns.match(/data-act="nav"/g) || []).length > 5);
   const mini = deskPref('gfu-rail');
@@ -1399,7 +1405,7 @@ function ndWeek() {
   for (const c of S.classes) {
     const d = S.grades[c.id];
     if (!d || !c.names.length) continue;
-    for (let x = WEEKS; x > w; x--) if (c.names.some((_, i) => isAbsent(d, x, i) || getItems(d, x, i).some((v) => v !== null))) { w = x; break; }
+    for (let x = ALL_WEEKS; x > w; x--) if (c.names.some((_, i) => isAbsent(d, x, i) || getItems(d, x, i).some((v) => v !== null))) { w = x; break; }
   }
   return w || 1;
 }
@@ -1972,6 +1978,7 @@ function openSubSheet(kind) {
     const covHTML = cov.length ? `<div class="alert warn sb-covers" data-testid="sb-covers">${icon('warn')}<div class="grow"><strong>${esc(tr('عليك احتياط لزملائك في هذا اليوم — إذا بتغيب اعتذر عنه من «حصصي»:'))}</strong>${cov.map((q) => `<p>${esc(T`حصة ${q.from.name}: ${lessonsText(q.lessons)}`)}</p>`).join('')}</div></div>` : '';
     if (!st.picked) st.picked = new Set(avail.map(lessonId));
     const n = avail.filter((x) => st.picked.has(lessonId(x))).length;
+    if (ND_M) return ndmSubBody({ urgent, days, st, avail, n, covHTML }); // تصميم الجوال الجديد (نفس الحقول)
     const rows = avail.map((x, i) => `<label class="list-item sb-row"><input type="checkbox" class="check" data-sb-l="${i}" ${st.picked.has(lessonId(x)) ? 'checked' : ''}><span class="grow"><strong>${esc(x.label)}</strong><small class="num">${esc(lessonPer(x))} · ${ar(x.t)}–${ar(x.end)}</small></span></label>`).join('');
     return `<h2>${icon(urgent ? 'bolt' : 'calendar')} ${esc(urgent ? tr('استئذان طارئ') : tr('بغيب — طلب احتياط'))}</h2>
       <p class="hint">${esc(urgent ? tr('حصصك الباقية اليوم — الحصص اللي خلصت ما تظهر. يوصل الطلب لزملائك في القسم الحين.') : tr('اختر اليوم والحصص، ويوصل الطلب لزملائك في القسم.'))}</p>
@@ -1988,6 +1995,7 @@ function openSubSheet(kind) {
   const s = openSheet('<div data-sb-body></div>', { label: urgent ? tr('استئذان طارئ') : tr('بغيب — طلب احتياط') });
   const body = s.sheet.querySelector('[data-sb-body]');
   const draw = () => { body.innerHTML = paint(); };
+  if (ND_M) s.sheet.classList.add('ndm-sheet');
   draw();
   s.sheet.addEventListener('input', (e) => { if (e.target.matches('[data-sb-reason]')) st.reason = e.target.value.slice(0, 80); });
   s.sheet.addEventListener('change', (e) => {
@@ -1999,6 +2007,14 @@ function openSubSheet(kind) {
   s.sheet.addEventListener('click', async (e) => {
     const dayB = e.target.closest('[data-sb-day]');
     if (dayB) { st.day = dayB.dataset.sbDay; st.picked = null; draw(); return; }
+    const rc = e.target.closest('[data-sb-rc]'); // أزرار السبب السريعة (تصميم الجوال الجديد)؛ «غيره» يُظهر خانة الكتابة
+    if (rc) {
+      const v = rc.dataset.sbRc;
+      if (v) { st.other = false; st.reason = st.reason === v ? '' : v; } else { st.other = true; if (NDM_REASONS().includes(st.reason)) st.reason = ''; }
+      draw();
+      if (!v) { const inp = body.querySelector('[data-sb-reason]'); if (inp) inp.focus(); }
+      return;
+    }
     const m = e.target.closest('[data-sb-mode]');
     if (m) {
       if (m.dataset.sbMode === 'any') { st.to = null; draw(); return; }
@@ -2093,6 +2109,7 @@ function myDayCardHTML() {
   const absentLabel = nK === dayKeyOf(addDays(now, 1)) ? tr('بغيب بكرة؟') : T`بغيب ${tr(DAYS[dateOfKey(nK).getDay()])}؟`;
   const acts = canAsk ? `<div class="sd-actions"><button type="button" class="btn sd-btn" data-act="sub-absent">${icon('calendar')} ${esc(absentLabel)}</button>${leftFree.length ? `<button type="button" class="btn sd-btn sd-urgent" data-act="sub-urgent">${icon('bolt')} ${esc(tr('استئذان طارئ'))}</button>` : ''}</div>` : '';
   if (ndDesk()) return ndDayHTML({ view, key, tK, nK, hm, todaySchool, mineOn, covers, hasTt, empty, openHTML, mineHTML, coversHTML, canAsk, absentLabel, leftFree });
+  if (ND_M) return ndmDayHTML({ view, key, tK, nK, hm, todaySchool, mineOn, covers, hasTt, empty, open, mineHTML, coversHTML, canAsk, absentLabel, leftFree });
   return `<section class="card my-day" data-testid="my-day" aria-label="${esc(tr('حصصي'))}">
     <div class="sd-head"><strong class="sd-title">${icon('calendar')} ${esc(tr('حصصي'))}</strong>${seg}</div>
     ${list}${openHTML}${mineHTML}${coversHTML}${acts}</section>`;
@@ -2184,6 +2201,7 @@ function Home() {
       + (S.classes.filter((c) => c.names.length).length >= 2 ? T`<button type="button" class="card challenge-card" data-act="challenge"><span class="ch-ico" aria-hidden="true">⚔️</span><span class="grow"><strong>تحدي الشعب</strong><small>أي شعبة أكثر نجوم وحضور؟ اعرضها للطلاب</small></span>${icon('next')}</button>` : '');
   }
   if (ndDesk()) return ndHomeHTML(body);
+  if (ND_M) return ndmHomeHTML(body, addBtn);
 
   return T`${appbar({ title: helloTitle, sub: ND_M ? `${esc(ndDateLine())} · ${helloSub}` : helloSub, backBtn: false, save: true, actions: addBtn + bellBtn() })}
   <div class="wrap stack home-wrap">
@@ -2385,8 +2403,9 @@ function Reports() {
     <p class="hint">التقارير تُطبع أو تُحفظ PDF من نافذة الطباعة.</p>
     <div class="report-grid">
       ${card('report-grades', 'sheet', tr('كشف الدرجات'), tr('الشامل، أو كل فترة بالتفصيل، أو الدرجات النهائية — PDF'))}
+      ${card('report-4060', 'checkCircle', tr('رصد 40 + 60'), tr('السلوك 5، المشاركة 10، التطبيق 25، والمشاريع والعملي — Excel وPDF'))}
       ${card('report-attendance', 'calendar', tr('كشف الحضور والغياب'), tr('غياب كل طالب في كل أسبوع — PDF'))}
-      ${card('export-xlsx', 'download', tr('كشف Excel الرسمي'), tr('ملف xlsx بأوراق المتابعة والطباعة والرصد'))}
+      ${card('export-xlsx-official', 'download', tr('كشف Excel الرسمي'), tr('ملف xlsx بأوراق المتابعة والطباعة والرصد — بعد اكتمال الرصد'))}
       ${card('report-student', 'users', tr('تقرير طالب'), tr('درجات طالب واحد مع ملاحظاته — PDF'))}
     </div>
   </div>`;
@@ -2631,10 +2650,11 @@ async function deptSectionReport() {
   const c = virtualClass(x);
   const opt = (v, t, sub) => `<button type="button" class="list-item" data-rk="${v}"><span class="grow"><strong>${t}</strong><small>${sub}</small></span>${icon('fwd')}</button>`;
   const sh = openSheet(T`<h2>${icon('sheet')} ${esc(c.label)}</h2><div class="list">
-    ${opt('all', tr('كشف الدرجات الشامل'), tr('مجموع كل أسبوع والفترتان والنهائي'))}
-    ${opt('p1', tr('الفترة الأولى بالتفصيل'), tr('الأسابيع ١–٥ بالبنود'))}
-    ${opt('p2', tr('الفترة الثانية بالتفصيل'), tr('الأسابيع ٦–١٠ بالبنود'))}
-    ${opt('final', tr('رصد الدرجات النهائية'), tr('الفترتان والبنائي والمشاريع والاختبار'))}
+    ${opt('all', tr('كشف الدرجات الشامل'), tr('مجموع كل أسبوع والبنائي والنهائي'))}
+    ${opt('p1', tr('الفترة الأولى بالتفصيل'), tr('الأسابيع 1–5 بالبنود'))}
+    ${opt('p2', tr('الفترة الثانية بالتفصيل'), tr('الأسابيع من 6 بالبنود'))}
+    ${opt('r4060', tr('رصد 40 + 60'), tr('البنائي 40 + المشاريع والعملي 60 — بعد اكتمال الرصد'))}
+    ${opt('final', tr('رصد الدرجات النهائية'), tr('البنائي والمشاريع والاختبار — بعد اكتمال الرصد'))}
     ${opt('attendance', tr('كشف الحضور والغياب'), tr('غياب كل طالب في كل أسبوع'))}
     ${opt('student', tr('تقرير طالب'), tr('طالب واحد مع ملاحظاته'))}
   </div>`, { label: tr('نوع التقرير') });
@@ -2656,9 +2676,9 @@ async function deptReport() {
 }
 
 // فتح شعبة من القسم: إن لم تكن عند رئيس القسم تُضاف لصفوفه (ببياناتها) ثم تُفتح
-async function deptOpen(k) {
+async function deptOpen(k, extra = {}) { // extra: { tab, scrollTo } — لفتح أسبوع معيّن (من نافذة «الرصد لم يكتمل»)
   const own = shareOwn().get(k);
-  if (own) { go('class', { id: own.id }); return; }
+  if (own) { go('class', { id: own.id, ...extra }); return; }
   const [g, x] = k.slice(4).split('-');
   const sh = S.share && S.share[k];
   const r = S.meta.schoolRoster;
@@ -2668,7 +2688,7 @@ async function deptOpen(k) {
   S.grades[id] = sh ? localStore.sanitizeClassData(sh.data) : emptyClassData();
   await store.saveGrades(id, S.grades[id]);
   await saveClassesNow();
-  go('class', { id });
+  go('class', { id, ...extra });
 }
 
 // اختيار صف من نافذة سفلية بنفس هوية التطبيق (بدل القائمة المنسدلة)
@@ -2777,6 +2797,7 @@ function ClassScreen(p) {
       ${REMOTE ? `<div class="host-ctl" data-host>${hostCtlHTML()}</div>` : ''}
     </div>${takenHTML}${body}`;
   }
+  if (ND_M && n && !wide) return `${ndmClassHead(c, d, p)}${takenHTML}${body}`;
   return `<div class="cls-head">${appbar({ title: c.label, sub, save: true, actions: wide ? hdr : menuBtn })}${n && !wide ? weekbar : ''}</div>${takenHTML}${body}`;
 }
 afterRender.class = (p) => {
@@ -2831,7 +2852,7 @@ function ndWeekState(c, d, w) {
 }
 function ndWeeksHTML(c, d, tab) {
   const n = c.names.length;
-  const b = (w, extra = '') => `<button type="button" role="tab" class="nd-wk ${ndWeekState(c, d, w)} ${extra} ${tab === w ? 'on' : ''}" aria-selected="${tab === w}" data-act="tab" data-tab="${w}" aria-label="${T`الأسبوع ${ar(w)}`}"${extra ? ` title="${tr('أسبوع إضافي — لا يدخل في المجموع')}"` : ''}>${ar(w)}</button>`;
+  const b = (w, extra = '') => `<button type="button" role="tab" class="nd-wk ${ndWeekState(c, d, w)} ${extra} ${tab === w ? 'on' : ''}" aria-selected="${tab === w}" data-act="tab" data-tab="${w}" aria-label="${T`الأسبوع ${ar(w)}`}"${extra ? ` title="${tr('أسبوع إضافي — يدخل في المجموع إذا رُصد')}"` : ''}>${ar(w)}</button>`;
   const main10 = Array.from({ length: WEEKS }, (_, j) => b(j + 1)).join('');
   const ext = Array.from({ length: ALL_WEEKS - WEEKS }, (_, j) => b(WEEKS + j + 1, 'extra')).join('');
   const exOn = typeof tab === 'number' && tab > WEEKS;
@@ -2839,7 +2860,7 @@ function ndWeeksHTML(c, d, tab) {
   return `<div class="nd-weeks" role="tablist" aria-label="${tr('الأسابيع')}">${main10}
     ${ext ? `<span class="nd-wsep" aria-hidden="true"></span><div class="nd-mwrap"><button type="button" class="nd-wk wide more ${exOn ? 'on' : ''}" data-act="nd-menu" data-m="wk" aria-haspopup="true" aria-expanded="false" aria-label="${tr('أسابيع إضافية')}">${exOn ? ar(tab) : `${ar(WEEKS + 1)}–${ar(ALL_WEEKS)}`} <span class="caret" aria-hidden="true">▾</span></button><div class="nd-pop nd-wmenu" data-ndm="wk"><span class="cap">${tr('أسابيع إضافية')}</span>${ext}</div></div>` : ''}
     <button type="button" role="tab" class="nd-wk wide fin ${finDone ? 'done' : ''} ${tab === 'fin' ? 'on' : ''}" aria-selected="${tab === 'fin'}" data-act="tab" data-tab="fin">${tr('النهائية')}</button>
-    ${ndTip(tr('أخضر = الأسبوع مكتمل، برتقالي = ناقص، والمحدّد = الأسبوع المفتوح. الأسابيع الإضافية لا تدخل في المجموع'))}
+    ${ndTip(tr('أخضر = الأسبوع مكتمل، برتقالي = ناقص، والمحدّد = الأسبوع المفتوح. الأسابيع الإضافية تدخل في المجموع إذا رُصدت'))}
   </div>`;
 }
 // عنوان الدرس: اختياري لكل أسبوع — يظهر إن وُجد (اضغطه للتعديل)، وإلا رابط خفيف لإضافته
@@ -2896,7 +2917,7 @@ function ndStatsHTML(c, d, w) {
   });
   const pct = n ? Math.round((filled / (n * ITEMS)) * 100) : 0;
   const wk = ndMean(c.names.map((_, i) => (isAbsent(d, w, i) ? null : weekTotal(d, w, i))).filter((v) => v != null));
-  // قبل اكتمال أي مجموع نهائي: متوسط مجموع هذا الأسبوع (من ٢٠) بدل «—»
+  // قبل اكتمال أي مجموع نهائي: متوسط مجموع هذا الأسبوع (من ١٥) بدل «—»
   const avg = totals.length ? avgFin : wk;
   const avgTip = totals.length ? tr('متوسط المجموع النهائي للصف من ١٠٠') : T`متوسط مجموع هذا الأسبوع من ${ar(CONFIG.itemMax * ITEMS)} للطلاب المكتملين`;
   return `<span>${tr('الرصد')} <b class="num">${ar(pct)}%</b>${ndTip(tr('كم خانة رُصدت من درجات هذا الأسبوع (الغائب يُحسب مرصودًا)'))}</span>${sep}<span>${tr('المتوسط')} <b class="num">${fmt(avg)}</b>${ndTip(avgTip)}</span>${sep}<span>${tr('غياب')} <b class="num">${ar(abs)}</b></span>`;
@@ -2907,6 +2928,7 @@ function paintNdHead() {
   const c = cls(r.p.id);
   if (!c) return;
   const d = dataOf(c.id);
+  if (ND_M) ndmPaintHead(c, d, r.p.tab);
   const s = document.getElementById('nd-stats');
   if (s) s.innerHTML = ndStatsHTML(c, d, r.p.tab);
   const lt = document.getElementById('nd-lt');
@@ -2934,7 +2956,7 @@ function ndToolbar(c, d, w) {
   const more = `${item(`data-act="add-student" data-id="${c.id}"`, tr('طالب جديد'), '', 'plus')}
     ${item(`data-act="edit-class" data-id="${c.id}"`, tr('قائمة الطلاب'), '', 'users')}
     ${item(`data-act="go" data-to="transferOut" data-id="${c.id}"`, tr('نقل طلاب'), '', 'send')}<hr>
-    ${item(`data-act="export-xlsx" data-id="${c.id}"`, tr('تصدير Excel'), '', 'sheet')}
+    ${item(`data-act="export-xlsx" data-id="${c.id}"`, tr('تصدير Excel (متابعة)'), tr('غير نهائي — الرسمي من التقارير'), 'sheet')}
     ${item(`data-act="report-grades" data-id="${c.id}"`, tr('طباعة كشف'), '', 'file')}
     ${meta ? item('data-act="week-tools"', tr('تاريخ الأسبوع'), meta.date ? esc(meta.date) : tr('لم يُكتب بعد'), 'calendar') : ''}
     ${REMOTE ? '' : `<hr>${item(`data-act="delete-class-id" data-id="${c.id}"`, tr('حذف الصف'), '', 'trash', 'danger')}`}`;
@@ -2986,7 +3008,7 @@ function ndGrid(c, d, w, idxs) {
     </tr>`;
   }).join('');
   return `<div class="grid-wrap nd-grid-wrap"><table class="grid nd-grid">
-    <thead><tr><th class="idx">${tr('م')}</th><th class="name">${tr('الطالب')}</th>${CRIT.map((cr) => `<th>${esc(cr.label)}<small>${T`من ${ar(CONFIG.itemMax)}`}</small></th>`).join('')}<th class="total">${tr('المجموع')}${ndTip(tr('مجموع البنود لهذا الأسبوع. «…» يعني فيه خانة ناقصة'))}<small>${T`من ${ar(max)}`}</small></th><th class="att">${tr('الحضور')}${ndTip(tr('اضغط للتبديل بين حاضر وغائب. الغائب درجاته أصفار'))}</th><th class="st">${tr('تميّز')}${ndTip(tr('نجمة تشجيع تظهر للطلاب في شاشة العرض، ولا تؤثر على الدرجة. 🏆 = الأكثر نجومًا'))}</th></tr></thead>
+    <thead><tr><th class="idx">${tr('م')}</th><th class="name">${tr('الطالب')}</th>${CRIT.map((cr) => `<th>${esc(cr.label)}<small>${T`من ${ar(CONFIG.itemMax)}`}</small></th>`).join('')}<th class="total">${tr('المجموع')}${ndTip(tr('مجموع البنود لهذا الأسبوع. «…» يعني فيه خانة ناقصة'))}<small>${T`من ${ar(max)}`}</small></th><th class="att">${tr('الحضور')}${ndTip(tr('اضغط للتبديل بين حاضر وغائب. أسبوع الغياب لا يُحسب على الطالب'))}</th><th class="st">${tr('تميّز')}${ndTip(tr('نجمة تشجيع تظهر للطلاب في شاشة العرض، ولا تؤثر على الدرجة. 🏆 = الأكثر نجومًا'))}</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`;
 }
 function ndWeekBody(c, d, w, visible, f, q) {
@@ -3002,13 +3024,12 @@ function ndFinBody(c, d, idxs) {
     const t = finalTotal(d, i);
     const nm = esc(c.names[i]);
     return `<tr data-stu="${i}" class="nd-row ${t != null ? 'complete' : ''}"><td class="idx num">${ar(i + 1)}</td><td class="name"><button type="button" class="stu-name" data-act="open-student" data-idx="${i}">${nm}</button></td>
-      <td class="num muted-v" data-p1>${fmt(periodScore(d, i, 1))}</td><td class="num muted-v" data-p2>${fmt(periodScore(d, i, 2))}</td><td class="num muted-v" data-form>${fmt(formative(d, i))}</td>
+      ${convCells(d, i)}<td class="num muted-v" data-form>${fmt(formative(d, i))}</td>
       ${FINS.map((x, k) => `<td class="nd-c"><input class="score-input" inputmode="decimal" autocomplete="off" data-score="fin" data-idx="${i}" data-k="${k}" value="${fin[k] == null ? '' : ar(fin[k])}" placeholder="—" aria-label="${esc(x.label)} — ${nm}"><span class="cell-err" data-err></span></td>`).join('')}
       <td class="total num ${t != null ? 'full' : ''}" data-total>${fmt(t)}</td></tr>`;
   }).join('');
-  const half = CONFIG.itemMax * ITEMS;
   const table = idxs.length ? `<div class="grid-wrap nd-grid-wrap"><table class="grid nd-grid nd-fin">
-    <thead><tr><th class="idx">${tr('م')}</th><th class="name">${tr('الطالب')}</th>${fh(tr('الفترة الأولى'), half)}${fh(tr('الفترة الثانية'), half)}${fh(tr('البنائي'), half * 2)}${FINS.map((x) => fh(esc(x.label), x.max)).join('')}${fh(tr('المجموع'), 100)}</tr></thead>
+    <thead><tr><th class="idx">${tr('م')}</th><th class="name">${tr('الطالب')}</th>${CONV.map((x) => fh(esc(x.label), x.max)).join('')}${fh(tr('البنائي'), FORMATIVE_MAX)}${FINS.map((x) => fh(esc(x.label), x.max)).join('')}${fh(tr('المجموع'), TOTAL_MAX)}</tr></thead>
     <tbody>${rows}</tbody></table></div>` : `<p class="hint nd-empty">${tr('لا نتائج')}</p>`;
   return `<div class="ndc-body">${ndToolbar(c, d, 'fin')}
     <div class="ndc-table"><div id="stu-list" class="stu-scroll">${table}</div></div>
@@ -3085,20 +3106,18 @@ function openStuSheet(c, i, w) {
   const at = attendanceSummary(d, c.names.length)[i];
   const seen = at.present + at.count;
   const att = seen ? Math.round((at.present / seen) * 100) : null;
-  const half = CONFIG.itemMax * ITEMS;
-  const pw = Math.ceil(WEEKS / 2);
-  const run = (a, b) => ndMean(Array.from({ length: b - a + 1 }, (_, j) => weekTotal(d, a + j, i)).filter((v) => v != null));
-  const p1 = sm.p1 ?? run(1, pw); const p2 = sm.p2 ?? run(pw + 1, WEEKS);
-  const bar = (label, v, max, part, ok = false) => `<div class="prow"><span>${label}${part && v != null ? ` <small class="muted">${tr('حتى الآن')}</small>` : ''}</span><span class="num">${fmt(v)} / ${ar(max)}</span></div>
+  // البنود المحوّلة: النهائية إن اكتمل الرصد، وإلا «حتى الآن» من الموجود
+  const run = convertedCriteria(d, i, { partial: true });
+  const runForm = run.some((v) => v == null) ? null : run.reduce((a, b) => a + b, 0);
+  const bar =(label, v, max, part, ok = false) => `<div class="prow"><span>${label}${part && v != null ? ` <small class="muted">${tr('حتى الآن')}</small>` : ''}</span><span class="num">${fmt(v)} / ${ar(max)}</span></div>
     <div class="bar ${ok ? 'ok' : ''}"><span style="width:${v == null ? 0 : Math.max(0, Math.min(100, (v / max) * 100)).toFixed(1)}%"></span></div>`;
   const nm = c.names[i];
   const s = openSheet(`<div class="nds-top"><div class="nds-av" aria-hidden="true">${esc(String(nm).trim().charAt(0))}</div>
       <div class="nds-who"><h2>${esc(nm)}${isTopStar(d, c.names.length, i) ? cupHTML() : ''}</h2><div class="muted">${T`<bdi>${esc(c.label)}</bdi> — رقم ${ar(i + 1)}`}</div></div></div>
     <div class="nds-total ${sm.total != null ? '' : 'pend'}"><span>${tr('المجموع النهائي')}</span>${sm.total != null ? `<b class="num">${fmt(sm.total)} <small>/ ${ar(100)}</small></b>` : `<b class="pend-t">${tr('لم يكتمل بعد')}</b>`}</div>
     <div class="nds-trio"><div><b class="num">${att == null ? '—' : `${ar(att)}%`}</b>${tr('الحضور')}</div><div><b class="num">${ar(starCount(d, i))} <span class="nds-star">${icon('star')}</span></b>${tr('النجوم')}</div><div><b class="num">${ar(getNotes(d, i).length)}</b>${tr('ملاحظات')}</div></div>
-    ${bar(tr('الفترة الأولى'), p1, half, sm.p1 == null)}
-    ${bar(tr('الفترة الثانية'), p2, half, sm.p2 == null)}
-    ${bar(tr('البنائي'), sm.formative, half * 2, false, true)}
+    ${CONV.map((x) => bar(x.label, sm.conv[x.k] ?? run[x.k], x.max, sm.conv[x.k] == null)).join('')}
+    ${bar(tr('البنائي'), sm.formative ?? runForm, FORMATIVE_MAX, sm.formative == null, true)}
     <div class="nds-acts">
       <button type="button" class="btn" data-act="nd-stu-full" data-idx="${i}">${tr('التفاصيل أسبوع بأسبوع')}</button>
       <button type="button" class="btn" data-act="cert-student" data-id="${c.id}" data-idx="${i}">${tr('شهادة تقدير')}</button>
@@ -3118,7 +3137,7 @@ function weekDateCard(c, d, p) {
     const x = j + 1;
     const done = n && weekComplete(d, x, n);
     const ex = isExtraWeek(x);
-    return T`<button type="button" role="tab" class="chip wk-mini ${done ? 'done' : ''} ${ex ? 'extra' : ''}" aria-selected="${w === x}" data-act="tab" data-tab="${x}" aria-label="الأسبوع ${ar(x)}" ${ex ? `title="${tr('أسبوع إضافي — لا يدخل في المجموع')}"` : ''}>${ar(x)}</button>`;
+    return T`<button type="button" role="tab" class="chip wk-mini ${done ? 'done' : ''} ${ex ? 'extra' : ''}" aria-selected="${w === x}" data-act="tab" data-tab="${x}" aria-label="الأسبوع ${ar(x)}" ${ex ? `title="${tr('أسبوع إضافي — يدخل في المجموع إذا رُصد')}"` : ''}>${ar(x)}</button>`;
   }).join('');
   const meta = typeof w === 'number' ? getWeekMeta(d, w) : null;
   return T`<div class="side-card wd-card">
@@ -3186,7 +3205,7 @@ function refreshAside() {
 }
 
 // ----- فلتر الطلاب: لم يُرصد، ناقص، كامل، الغائبون، المميّزون، عليهم ملاحظات (هذا الأسبوع أو كل الأسابيع) -----
-// missing = خانة فارغة (لم يُرصد بعد) · low = أقل من الدرجة الكاملة في بند واحد على الأقل · full = الدرجة الكاملة في البنود الأربعة
+// missing = خانة فارغة (لم يُرصد بعد) · low = أقل من الدرجة الكاملة في بند واحد على الأقل · full = الدرجة الكاملة في البنود الثلاثة (السلوك، التطبيق، المشاركة)
 const FILTER_KEYS = ['all', 'missing', 'low', 'full', 'absent', 'star', 'notes'];
 const STAT_F = ['low', 'full', 'absent', 'star', 'notes'];
 function fLabel(f) { return { all: tr('الكل'), missing: tr('لم يُرصد'), low: tr('ناقص'), full: tr('كامل'), absent: tr('الغائبون'), star: tr('المميّزون'), notes: tr('عليهم ملاحظات') }[f]; }
@@ -3225,6 +3244,7 @@ function openFilterSheet(c, w) {
   const paint = () => {
     const f = S.ui.filter || 'all';
     const sc = S.ui.fscope === 'all' ? 'all' : 'week';
+    if (ND_M) { s.sheet.classList.add('ndm-sheet'); s.sheet.querySelector('[data-fs]').innerHTML = ndmFilterHTML(c, d, w, f, sc); return; }
     s.sheet.querySelector('[data-fs]').innerHTML = T`<h2>عرض الطلاب</h2>
       <div class="seg fscope" role="group" aria-label="النطاق"><button type="button" data-fsc="week" aria-pressed="${sc === 'week'}">الأسبوع ${ar(w)}</button><button type="button" data-fsc="all" aria-pressed="${sc === 'all'}">كل الأسابيع</button></div>
       <div class="list fs-list">${FILTER_KEYS.map((k) => `<button type="button" class="list-item fs-opt f-${k}" data-fk="${k}" aria-pressed="${f === k}">
@@ -3235,6 +3255,8 @@ function openFilterSheet(c, w) {
   s.sheet.addEventListener('click', (e) => {
     const sc = e.target.closest('[data-fsc]');
     if (sc) { S.ui.fscope = sc.dataset.fsc === 'all' ? 'all' : 'week'; paint(); rerenderList(); return; }
+    const so = e.target.closest('[data-fsort]'); // ترتيب القائمة (تصميم الجوال الجديد)
+    if (so) { S.ui.msort = so.dataset.fsort; paint(); rerenderList(); return; }
     const o = e.target.closest('[data-fk]');
     if (!o) return;
     setFilter(o.dataset.fk);
@@ -3386,6 +3408,7 @@ function weekTab(c, d, w) {
   const visible = idxs.filter((i) => f === 'all' || stuStat(d, w, i, f) > 0);
   const useGrid = WIDE.matches;
   if (!useGrid) {
+    if (ND_M) return ndmWeek(c, d, w, visible, f, q); // تصميم الجوال الجديد: جدول مضغوط
     // الجوال: شريط إجراءات صغير + صف مختصر لكل طالب
     const metaLine = meta.date || meta.lesson
       ? `<button type="button" class="meta-line" data-act="week-tools">${icon('calendar')} ${esc([meta.date, meta.lesson].filter(Boolean).join(' · '))}</button>`
@@ -3395,7 +3418,7 @@ function weekTab(c, d, w) {
       <div class="action-row">
         <button type="button" class="btn success" data-act="fill" data-k="all">${icon('check')} الكل ${ar(CONFIG.itemMax)}</button>
         <button type="button" class="btn ${f !== 'all' ? 'primary' : ''}" data-act="filter-sheet" aria-pressed="${f !== 'all'}">${icon('filter')} فلتر</button>
-        <button type="button" class="btn" data-act="week-tools">${icon('edit')} أدوات</button>
+        <button type="button" class="btn" data-act="week-tools">${icon('edit')} خيارات</button>
         <button type="button" class="btn" data-act="random-pick">${icon('shuffle')} عشوائي</button>
       </div>
       ${S.ui.undo && S.ui.undo.classId === c.id && S.ui.undo.week === w ? T`<button type="button" class="btn danger-ghost block" data-act="undo-bulk">${icon('undo')} تراجع عن «${S.ui.undo.label}»</button>` : ''}
@@ -3404,7 +3427,7 @@ function weekTab(c, d, w) {
       <div id="fbar" class="fbar">${filterStrip(c, d, w)}</div>
       ${n > 12 ? T`<div class="search">${icon('search')}<input class="input" type="search" data-search placeholder="ابحث باسم الطالب أو رقمه" value="${esc(q)}" aria-label="بحث"></div>` : ''}
       <div id="stu-list" class="slist">${rows || `<p class="hint" style="text-align:center;padding:24px">${f !== 'all' && !q ? filterEmpty(f) : tr('لا نتائج')}</p>`}</div>
-      <p class="hint" style="text-align:center">${icon('info')} اضغط أي مربع لاختيار الدرجة، أو «كامل» لوضع ${ar(CONFIG.itemMax)} في الأربعة.</p>
+      <p class="hint" style="text-align:center">${icon('info')} اضغط أي مربع لاختيار الدرجة، أو «كامل» لوضع ${ar(CONFIG.itemMax)} في كل البنود.</p>
     </div>`;
   }
 
@@ -3435,7 +3458,7 @@ function weekTab(c, d, w) {
 
 function weekStatusHTML(d, w, n) {
   const rem = weekRemaining(d, w, n);
-  if (isExtraWeek(w)) return T`<span class="status-pill extra">أسبوع إضافي — لا يدخل في المجموع</span>`;
+  if (isExtraWeek(w) && w > countedWeeks(d)) return T`<span class="status-pill extra">أسبوع إضافي — يدخل في المجموع إذا رُصد</span>`;
   return rem ? T`<span class="status-pill">${icon('warn')} باقي ${ar(rem)} من ${ar(n)} طالب</span>` : T`<span class="status-pill ok">${icon('checkCircle')} اكتمل هذا الأسبوع</span>`;
 }
 
@@ -3446,6 +3469,7 @@ function totalBadge(t, max) {
 
 // ----- صف الطالب المختصر (الجوال) -----
 function stuRow(c, d, w, i) {
+  if (ND_M) return ndmRow(c, d, w, i);
   const absent = isAbsent(d, w, i);
   const done = studentComplete(d, w, i);
   const t = weekTotal(d, w, i);
@@ -3455,7 +3479,7 @@ function stuRow(c, d, w, i) {
   return T`<div class="srow ${done ? 'complete' : ''} ${absent ? 'absent' : ''}" data-stu="${i}">
     <span class="srow-num num">${ar(i + 1)}</span>
     <button type="button" class="srow-name" data-act="open-student" data-idx="${i}">${issues ? T`<span class="issue-mark" title="تنبيه هذا الأسبوع" aria-label="تنبيه">!</span>` : ''}${esc(c.names[i])}${star ? T`<span class="name-star" title="نجمة تميّز">${icon('star')}</span>` : ''}${isTopStar(d, c.names.length, i) ? cupHTML() : ''}</button>
-    <span class="srow-total num ${t === CONFIG.itemMax * ITEMS ? 'full' : ''} ${absent ? 'abs' : ''}" data-total>${t == null ? '' : fmt(t)}</span>
+    <span class="srow-total num ${t === CONFIG.itemMax * ITEMS ? 'full' : ''} ${absent ? 'abs' : ''}" data-total>${absent ? '—' : t == null ? '' : fmt(t)}</span>
     <div class="boxes" data-inputs>${absent ? absentPill() : rowBoxes(w, i, getItems(d, w, i), c.names[i])}</div>
     <span class="srow-act" data-rowact>${absent ? T`<span class="srow-done abs" aria-label="غائب">${icon('xCircle')}</span>` : rowAct(done, i)}</span>
     <span class="row-flags">
@@ -3466,7 +3490,8 @@ function stuRow(c, d, w, i) {
   </div>`;
 }
 function absentPill() {
-  return T`<span class="absent-pill">غائب — الدرجات أصفار</span>`;
+  if (ND_M) return `<span class="absent-pill">${mIcon('userX')} ${esc(tr('غائب'))}</span>`;
+  return T`<span class="absent-pill">غائب — لا يُحسب عليه الأسبوع</span>`;
 }
 function rowAct(done, i) {
   return done ? T`<span class="srow-done" aria-label="مكتمل">${icon('checkCircle')}</span>`
@@ -3476,7 +3501,7 @@ function rowBoxes(w, i, vals, name) {
   if (S.settings.inputMode === 'fields') {
     return CRIT.map((cr, k) => `<label class="box field"><small>${esc(cr.short)}</small><input class="score-input" inputmode="decimal" enterkeyhint="next" autocomplete="off" data-score="item" data-idx="${i}" data-k="${k}" value="${vals[k] == null ? '' : ar(vals[k])}" placeholder="" aria-label="${esc(cr.label)} — ${esc(name)}"><span class="cell-err" data-err></span></label>`).join('');
   }
-  return CRIT.map((cr, k) => `<button type="button" class="box ${vals[k] == null ? '' : 'filled'}" data-act="box" data-idx="${i}" data-k="${k}" aria-label="${esc(cr.label)}: ${vals[k] == null ? tr('فارغ') : ar(vals[k])}"><small>${esc(cr.short)}</small><b class="num">${vals[k] == null ? '' : ar(vals[k])}</b></button>`).join('');
+  return CRIT.map((cr, k) => `<button type="button" class="box ${vals[k] == null ? '' : 'filled'}" data-act="box" data-idx="${i}" data-k="${k}" aria-label="${esc(cr.label)}: ${vals[k] == null ? tr('فارغ') : ar(vals[k])}">${ND_M ? '' : `<small>${esc(cr.short)}</small>`}<b class="num">${vals[k] == null ? '' : ar(vals[k])}</b></button>`).join('');
 }
 
 // نافذة اختيار الدرجة: سلايدر ٠–٥ بالأنصاص. السحب ثم الترك = حفظ والانتقال للبند التالي
@@ -3494,7 +3519,7 @@ function openPicker(c, w, i, k0) {
     const cur = vals[k];
     s.sheet.querySelector('[data-picker]').innerHTML = T`
       <div class="picker-head"><span class="srow-num num">${ar(i + 1)}</span><b>${esc(c.names[i])}</b></div>
-      <div class="seg picker-tabs" role="tablist">${CRIT.map((cr, j) => `<button type="button" data-pk="${j}" aria-pressed="${j === k}">${esc(cr.short)} <span class="num">${vals[j] == null ? '—' : ar(vals[j])}</span></button>`).join('')}</div>
+      <div class="seg picker-tabs" role="tablist" style="--n:${CRIT.length}">${CRIT.map((cr, j) => `<button type="button" data-pk="${j}" aria-pressed="${j === k}">${esc(cr.short)} <span class="num">${vals[j] == null ? '—' : ar(vals[j])}</span></button>`).join('')}</div>
       <div class="pv-title"><b>${esc(CRIT[k].label)}</b><span class="hint">اضغط الدرجة — تُحفظ وتنتقل للبند التالي</span></div>
       <div class="pv-ints" role="group" aria-label="${esc(CRIT[k].label)}">${ints.map((v) => btn(v, cur, 'int')).join('')}</div>
       <div class="pv-halves" role="group" aria-label="أنصاف">${halves.map((v) => btn(v, cur, 'half')).join('')}</div>
@@ -3570,7 +3595,7 @@ function weekGrid(c, d, w, idxs) {
       <td class="num">${ar(i + 1)}</td>
       <td class="name"><button type="button" class="stu-name" data-act="open-student" data-idx="${i}">${esc(c.names[i])}${isStar(d, w, i) ? T`<span class="name-star" title="نجمة تميّز">${icon('star')}</span>` : ''}${isTopStar(d, c.names.length, i) ? cupHTML() : ''}</button></td>
       ${CRIT.map((cr, k) => `<td><input class="score-input" inputmode="decimal" autocomplete="off" data-score="item" data-idx="${i}" data-k="${k}" value="${vals[k] == null ? '' : ar(vals[k])}" placeholder="—" aria-label="${esc(cr.label)} — ${esc(c.names[i])}"><span class="cell-err" data-err></span></td>`).join('')}
-      <td class="total num" data-total>${t == null ? '—' : fmt(t)}</td>
+      <td class="total num" data-total>${t == null || isAbsent(d, w, i) ? '—' : fmt(t)}</td>
       <td><button type="button" class="btn-full" data-act="full" data-idx="${i}">${icon('check')} كامل</button></td>
       <td><button type="button" class="abs-btn ${isAbsent(d, w, i) ? 'on' : ''}" data-act="absent" data-idx="${i}" aria-pressed="${isAbsent(d, w, i)}">${isAbsent(d, w, i) ? tr('غائب ✓') : tr('غياب')}</button></td>
       <td><button type="button" class="star-btn ${isStar(d, w, i) ? 'on' : ''}" data-act="star" data-idx="${i}" aria-pressed="${isStar(d, w, i)}" aria-label="نجمة تميّز">${icon('star')}</button>${weekIssues(d, w, i).length ? tr('<span class="issue-mark" title="مشكلة هذا الأسبوع">!</span>') : ''}</td>
@@ -3596,14 +3621,15 @@ function finTab(c, d) {
   let list;
   if (ND && WIDE.matches) return ndFinBody(c, d, idxs);
   if (WIDE.matches) {
-    list = T`<div class="grid-wrap"><table class="grid"><thead><tr><th>م</th><th class="name">اسم الطالب</th><th>الفترة 1<br><small>/ 20</small></th><th>الفترة 2<br><small>/ 20</small></th><th>البنائي<br><small>/ 40</small></th>
+    list = T`<div class="grid-wrap"><table class="grid"><thead><tr><th>م</th><th class="name">اسم الطالب</th>${CONV.map((x) => `<th>${esc(x.label)}<br><small>/ ${ar(x.max)}</small></th>`).join('')}<th>البنائي<br><small>/ ${ar(FORMATIVE_MAX)}</small></th>
       ${FINS.map((f) => `<th>${esc(f.label)}<br><small>/ ${ar(f.max)}</small></th>`).join('')}<th>المجموع<br><small>/ 100</small></th></tr></thead><tbody>
       ${idxs.map((i) => { const fin = getFin(d, i); return `<tr data-stu="${i}"><td class="num">${ar(i + 1)}</td><td class="name"><button type="button" class="stu-name" data-act="open-student" data-idx="${i}">${esc(c.names[i])}</button></td>
-        <td class="num" data-p1>${fmt(periodScore(d, i, 1))}</td><td class="num" data-p2>${fmt(periodScore(d, i, 2))}</td><td class="num" data-form>${fmt(formative(d, i))}</td>
+        ${convCells(d, i, 'num')}<td class="num" data-form>${fmt(formative(d, i))}</td>
         ${FINS.map((f, k) => `<td><input class="score-input" inputmode="decimal" autocomplete="off" data-score="fin" data-idx="${i}" data-k="${k}" value="${fin[k] == null ? '' : ar(fin[k])}" placeholder="—" aria-label="${esc(f.label)} — ${esc(c.names[i])}"><span class="cell-err" data-err></span></td>`).join('')}
         <td class="total num" data-total>${fmt(finalTotal(d, i))}</td></tr>`; }).join('')}
       </tbody></table></div>`;
   } else {
+    if (ND_M) return ndmFin(c, d, idxs); // تصميم الجوال الجديد
     const rows = idxs.map((i) => finRow(c, d, i)).join('');
     return T`<div class="stack">
       <div class="action-row">
@@ -3644,7 +3670,7 @@ function finRow(c, d, i) {
     : FINS.map((f, k) => `<button type="button" class="box ${fin[k] == null ? '' : 'filled'}" data-act="fin-box" data-idx="${i}" data-k="${k}" aria-label="${esc(f.label)}: ${fin[k] == null ? tr('فارغ') : ar(fin[k])}"><small>${esc(f.short || f.label)} /${ar(f.max)}</small><b class="num">${fin[k] == null ? '' : ar(fin[k])}</b></button>`).join('');
   return T`<div class="srow fin ${t != null ? 'complete' : ''}" data-stu="${i}">
     <span class="srow-num num">${ar(i + 1)}</span>
-    <button type="button" class="srow-name" data-act="open-student" data-idx="${i}">${esc(c.names[i])}<small class="muted">البنائي <span data-form>${fmt(formative(d, i))}</span> / ${ar(40)}</small></button>
+    <button type="button" class="srow-name" data-act="open-student" data-idx="${i}">${esc(c.names[i])}<small class="muted">البنائي <span data-form>${fmt(formative(d, i))}</span> / ${ar(FORMATIVE_MAX)}</small></button>
     <div class="boxes" data-inputs>${boxes}</div>
     <span class="srow-total num ${t != null ? 'full' : ''}" data-total>${t == null ? '' : fmt(t)}</span>
     <span class="srow-act"></span>
@@ -3660,8 +3686,7 @@ function finCard(c, d, i) {
       <span class="stu-total num ${t != null ? 'full' : ''}" data-total>${fmt(t)} <span class="of">/ ${ar(100)}</span></span></div>
     <div class="fields-row" style="grid-template-columns:repeat(3,1fr)">${FINS.map((f, k) => `<div class="score-field"><label for="fin-${i}-${k}">${esc(f.label)} <span style="white-space:nowrap">/ ${ar(f.max)}</span></label>
       <input id="fin-${i}-${k}" class="score-input" inputmode="decimal" enterkeyhint="next" autocomplete="off" data-score="fin" data-idx="${i}" data-k="${k}" value="${fin[k] == null ? '' : ar(fin[k])}" placeholder="—"><span class="err-msg" data-err></span></div>`).join('')}</div>
-    <div class="fin-sum"><div class="mini-stat"><small>الفترة الأولى</small><b class="num" data-p1>${fmt(periodScore(d, i, 1))}</b></div>
-      <div class="mini-stat"><small>الفترة الثانية</small><b class="num" data-p2>${fmt(periodScore(d, i, 2))}</b></div>
+    <div class="fin-sum">${(() => { const cv = convertedCriteria(d, i); return CONV.map((x) => `<div class="mini-stat"><small>${esc(x.label)} / ${ar(x.max)}</small><b class="num" data-conv="${x.k}">${fmt(cv[x.k])}</b></div>`).join(''); })()}
       <div class="mini-stat"><small>التقويم البنائي</small><b class="num" data-form>${fmt(formative(d, i))}</b></div></div>
   </article>`;
 }
@@ -3676,11 +3701,12 @@ function refreshStudent(c, w, i, { rerenderInputs = false } = {}) {
     const isFin = w === 'fin';
     const t = isFin ? finalTotal(d, i) : weekTotal(d, w, i);
     const done = isFin ? t != null : studentComplete(d, w, i);
-    const tot = el.querySelector('[data-total]');
-    tot.textContent = t == null ? '' : fmt(t);
-    tot.classList.toggle('full', isFin ? t != null : t === CONFIG.itemMax * ITEMS);
-    el.classList.toggle('complete', done);
     const absent = !isFin && isAbsent(d, w, i);
+    const tot = el.querySelector('[data-total]');
+    tot.textContent = absent ? '—' : t == null ? '' : fmt(t); // الغائب: «—» لا «٠»
+    tot.classList.toggle('full', isFin ? t != null : t === CONFIG.itemMax * ITEMS);
+    tot.classList.toggle('abs', absent);
+    el.classList.toggle('complete', done);
     el.classList.toggle('absent', absent);
     if (!isFin) el.querySelector('[data-rowact]').innerHTML = absent ? '' : rowAct(done, i);
     if (isFin) { const f = el.querySelector('[data-form]'); if (f) f.textContent = fmt(formative(d, i)); }
@@ -3700,7 +3726,7 @@ function refreshStudent(c, w, i, { rerenderInputs = false } = {}) {
       const tot = el.querySelector('[data-total]');
       if (tot) {
         if (el.classList.contains('nd-row')) tot.textContent = ndTotText(d, w, i);
-        else if (el.tagName === 'TR') tot.textContent = t == null ? '—' : fmt(t);
+        else if (el.tagName === 'TR') tot.textContent = t == null || isAbsent(d, w, i) ? '—' : fmt(t);
         else tot.outerHTML = totalBadge(t, CONFIG.itemMax * ITEMS);
       }
       el.classList.toggle('complete', studentComplete(d, w, i));
@@ -3815,16 +3841,14 @@ function studentCardBody(c, i, { compact: small = false, week = null } = {}) {
   const sm = studentSummary(d, i);
   const total = sm.total;
   const rows = [];
-  for (let w = 1; w <= WEEKS; w++) {
+  // الأسابيع المحسوبة (١٠ على الأقل، وأكثر إن رُصد بعد العاشر) — أسبوع الغياب لا يُحسب على الطالب
+  for (let w = 1; w <= sm.cw; w++) {
     const it = getItems(d, w, i);
     const meta = getWeekMeta(d, w);
     const abs = isAbsent(d, w, i);
-    rows.push(`<tr class="${abs ? 'abs-row' : ''}"><td class="start"><b>${ar(w)}</b></td>${compact ? '' : `<td class="muted">${esc(meta.date) || '—'}</td>`}${abs ? T`<td colspan="${ITEMS}" class="abs-cell">غائب</td>` : it.map((v) => `<td class="num">${fmt(v)}</td>`).join('')}<td class="num"><b>${fmt(sm.weeks[w - 1])}</b></td></tr>`);
-    if (w === 5) rows.push(T`<tr class="sum"><td class="start" colspan="${compact ? 5 : 6}">الفترة الأولى (من 20)</td><td class="num">${fmt(sm.p1)}</td></tr>`);
+    rows.push(`<tr class="${abs ? 'abs-row' : ''}${w > WEEKS ? ' extra-row' : ''}"><td class="start"><b>${ar(w)}</b></td>${compact ? '' : `<td class="muted">${esc(meta.date) || '—'}</td>`}${abs ? T`<td colspan="${ITEMS}" class="abs-cell">غائب</td>` : it.map((v) => `<td class="num">${fmt(v)}</td>`).join('')}<td class="num"><b>${abs ? '—' : fmt(sm.weeks[w - 1])}</b></td></tr>`);
   }
-  rows.push(T`<tr class="sum"><td class="start" colspan="${compact ? 5 : 6}">الفترة الثانية (من 20)</td><td class="num">${fmt(sm.p2)}</td></tr>`);
-  // الأسابيع الإضافية: تظهر إن رُصد فيها شيء فقط، ولا تدخل في المجموع
-  for (let w = WEEKS + 1; w <= ALL_WEEKS; w++) {
+  for (let w = sm.cw + 1; w <= ALL_WEEKS; w++) {
     const it = getItems(d, w, i);
     const abs = isAbsent(d, w, i);
     if (!abs && it.every((v) => v == null)) continue;
@@ -3837,7 +3861,8 @@ function studentCardBody(c, i, { compact: small = false, week = null } = {}) {
     <div class="banner ${total != null ? 'ok' : ''}"><span>المجموع النهائي</span>${total != null ? `<b class="num">${fmt(total)} <small>/ ${ar(100)}</small></b>` : tr('<strong>لم يكتمل بعد</strong>')}</div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th class="start">الأسبوع</th>${compact ? '' : tr('<th>التاريخ</th>')}${CRIT.map((cr) => `<th>${esc(cr.short)}</th>`).join('')}<th>المجموع</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
     <div class="card flat"><h3 style="margin-bottom:8px">الدرجات النهائية</h3><div class="kv">
-      <div>التقويم البنائي</div><div class="num">${fmt(sm.formative)} / ${ar(40)}</div>
+      ${CONV.map((x) => `<div>${esc(x.label)}</div><div class="num">${fmt(sm.conv[x.k])} / ${ar(x.max)}</div>`).join('')}
+      <div>التقويم البنائي</div><div class="num">${fmt(sm.formative)} / ${ar(FORMATIVE_MAX)}</div>
       ${FINS.map((f, k) => `<div>${esc(f.label)}</div><div class="num">${fmt(sm.fin[k])} / ${ar(f.max)}</div>`).join('')}
     </div></div>
     <div class="card flat"><div class="kv"><div>أسابيع الغياب</div><div class="num">${ar(absenceCount(d, i))}</div><div>نجوم التميّز</div><div class="num">${starCount(d, i) ? '⭐ ' + ar(starCount(d, i)) : ar(0)}${isTopStar(d, c.names.length, i) ? ' ' + cupHTML() + ' ' + tr('الأكثر نجومًا') : ''}</div></div></div>
@@ -4379,6 +4404,7 @@ async function applyTransferUI(p) {
 // الشاشة ٥ — الإعدادات
 // =====================================================================
 function Settings() {
+  if (ND_M) return ndmSettings(); // تصميم الجوال الجديد (نفس الميزات بترتيب جديد)
   const st = S.settings;
   const seg = (key, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button type="button" data-act="set" data-key="${key}" data-v="${v}" aria-pressed="${String(st[key]) === String(v)}">${l}</button>`).join('')}</div>`;
   const sw = (key, label, hint = '') => `<label class="list-item"><span class="grow"><strong>${label}</strong>${hint ? `<small>${hint}</small>` : ''}</span><input type="checkbox" class="switch" data-setting-bool="${key}" ${st[key] ? 'checked' : ''}></label>`;
@@ -4432,7 +4458,7 @@ function Settings() {
       <div class="list-item"><span class="grow"><strong>طريقة التشغيل</strong><small>${inst}</small></span></div>
       <button type="button" class="list-item" data-act="go" data-to="guide">${icon('phone')}<span class="grow"><strong>إرشادات التثبيت</strong><small>آيفون وأندرويد</small></span>${icon('fwd')}</button>
       <button type="button" class="list-item" data-act="tour">${icon('sparkle')}<span class="grow"><strong>إعادة الجولة التعريفية</strong></span>${icon('fwd')}</button>
-      <button type="button" class="list-item" data-act="nav" data-to="tools">${icon('shield')}<span class="grow"><strong>النسخ الاحتياطي والبيانات</strong><small>في تبويب «الأدوات»</small></span>${icon('fwd')}</button>
+      <button type="button" class="list-item" data-act="nav" data-to="tools">${icon('shield')}<span class="grow"><strong>النسخ الاحتياطي والبيانات</strong><small>في تبويب «الإدارة»</small></span>${icon('fwd')}</button>
       <div class="list-item">${icon('code')}<span class="grow"><strong>تخصيص الواجهة</strong><small>يمكن لأي معلم تعديل التطبيق بما يناسبه عبر Claude Code: افتح مجلد المشروع واطلب التعديل بالعربية. التفاصيل في ملف CLAUDE.md.</small></span></div>
     </div>
 
@@ -4553,7 +4579,7 @@ function Guide() {
 // الجولة التعريفية
 // =====================================================================
 const TOUR = [
-  { t: tr('ارصد بضغطة واحدة'), d: tr('لكل طالب زر «كامل» يضع 5 في البنود الأربعة، وأزرار كبيرة لأي درجة أخرى. التطبيق يحفظ تلقائيًا ويعمل بدون إنترنت.'), art: ART_EMPTY },
+  { t: tr('ارصد بضغطة واحدة'), d: tr('لكل طالب زر «كامل» يضع 5 في البنود الثلاثة، وأزرار كبيرة لأي درجة أخرى. التطبيق يحفظ تلقائيًا ويعمل بدون إنترنت.'), art: ART_EMPTY },
   { t: tr('أضف طلابك بسهولة'), d: tr('الصق الأسماء أو استوردها من Excel أو PDF. وإذا انتقل طالب، أرسل درجاته لمعلمه الجديد بملف.'), art: ART_USERS },
   { t: tr('صدّر واعرض'), d: tr('صدّر كشف الإكسل الرسمي بضغطة، واعرض الدرجات مباشرة على شاشة الكمبيوتر عبر رمز QR. لا تنسَ النسخة الاحتياطية الأسبوعية.'), art: `<svg class="art" viewBox="0 0 200 150" aria-hidden="true"><rect x="20" y="24" width="120" height="80" rx="10" fill="var(--primary-soft)"/><rect x="34" y="38" width="92" height="8" rx="4" fill="var(--primary)"/><rect x="34" y="54" width="70" height="6" rx="3" fill="var(--border)"/><rect x="34" y="66" width="80" height="6" rx="3" fill="var(--border)"/><rect x="66" y="110" width="28" height="6" rx="3" fill="var(--border)"/><rect x="140" y="50" width="42" height="76" rx="8" fill="var(--card)" stroke="var(--primary)" stroke-width="3"/><rect x="150" y="66" width="22" height="22" rx="2" fill="var(--primary)"/></svg>` },
 ];
@@ -4588,7 +4614,7 @@ async function doHandover(c) {
     const r = await platform.saveFile(name, new Blob([JSON.stringify(file)], { type: 'application/json' }), 'application/json');
     if (r === 'cancelled') return;
   } catch { toast(tr('تعذّر حفظ ملف التسليم'), { err: true }); return; }
-  const del = await confirmDialog({ title: T`سلّمت «${c.label}»؟`, text: tr('أرسل الملف للمعلم الجديد (واتساب أو بريد) ليستقبله من «الأدوات ← استقبال صف أو طلاب». هل تحذف الصف من جهازك الآن؟ (احتفظ به إن لم تتأكد من وصول الملف)'), ok: tr('احذفها من جهازي'), cancel: tr('أبقها'), danger: true });
+  const del = await confirmDialog({ title: T`سلّمت «${c.label}»؟`, text: tr('أرسل الملف للمعلم الجديد (واتساب أو بريد) ليستقبله من «الإدارة ← استقبال صف أو طلاب». هل تحذف الصف من جهازك الآن؟ (احتفظ به إن لم تتأكد من وصول الملف)'), ok: tr('احذفها من جهازي'), cancel: tr('أبقها'), danger: true });
   if (del) await deleteClass(c.id, { skipConfirm: true });
   else toast(tr('حُفظ ملف التسليم ✓'));
 }
@@ -4596,14 +4622,33 @@ async function doHandover(c) {
 // =====================================================================
 // التقارير: نطبع تقريرًا منسّقًا (أو نحفظه PDF من نافذة الطباعة)
 // =====================================================================
+// رصد 40 + 60: PDF (كشف مستقل) أو Excel (ورقة «رصد 40 + 60» في الكشف الرسمي) — الاثنان بعد اكتمال الرصد
+function pick4060(c) {
+  if (!c) return;
+  const sh = openSheet(T`<h2>${icon('checkCircle')} رصد 40 + 60 — ${esc(c.label)}</h2>
+    <p class="hint">السلوك 5، المشاركة 10، التطبيق 25 = التقويم البنائي 40 (متوسط كل بند على الأسابيع المرصودة، والغياب لا يُحسب) + المشروع الأول 10 والثاني 20 والعملي 30 = 60. المجموع من 100.</p>
+    <div class="list">
+      <button type="button" class="list-item" data-k4="pdf">${icon('file')}<span class="grow"><strong>PDF</strong><small>${tr('كشف للطباعة أو الحفظ PDF')}</small></span>${icon('fwd')}</button>
+      <button type="button" class="list-item" data-k4="xlsx">${icon('download')}<span class="grow"><strong>Excel</strong><small>${tr('ملف الكشف الرسمي وفيه ورقة «رصد 40 + 60» بالمعادلات')}</small></span>${icon('fwd')}</button>
+    </div>`, { label: tr('رصد 40 + 60') });
+  sh.sheet.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-k4]');
+    if (!b) return;
+    sh.close();
+    if (b.dataset.k4 === 'pdf') printReport('grades', c, null, 'r4060');
+    else exportXlsxFor(c);
+  });
+}
 // كشف الدرجات: يختار المعلم نوعه
 function pickGradesReport(c) {
   const opt = (part, t, sub) => `<button type="button" class="list-item" data-part="${part}"><span class="grow"><strong>${t}</strong><small>${sub}</small></span>${icon('fwd')}</button>`;
+  const cw = countedWeeks(dataOf(c.id));
   const sh = openSheet(T`<h2>${icon('sheet')} كشف الدرجات — ${esc(c.label)}</h2><div class="list">
-    ${opt('all', tr('الكشف الشامل'), tr('مجموع كل أسبوع (١–١٠) والفترتان والبنائي والنهائي'))}
-    ${opt('p1', tr('الفترة الأولى بالتفصيل'), tr('الأسابيع ١–٥: السلوك والأدوات والتطبيق والمشاركة'))}
-    ${opt('p2', tr('الفترة الثانية بالتفصيل'), tr('الأسابيع ٦–١٠: السلوك والأدوات والتطبيق والمشاركة'))}
-    ${opt('final', tr('رصد الدرجات النهائية'), tr('الفترتان والبنائي والمشاريع والاختبار والمجموع'))}
+    ${opt('all', tr('الكشف الشامل'), T`مجموع كل أسبوع (1–${ar(cw)}) والبنائي والنهائي`)}
+    ${opt('p1', tr('الفترة الأولى بالتفصيل'), tr('الأسابيع 1–5: السلوك والتطبيق والمشاركة'))}
+    ${opt('p2', tr('الفترة الثانية بالتفصيل'), T`الأسابيع 6–${ar(cw)}: السلوك والتطبيق والمشاركة`)}
+    ${opt('r4060', tr('رصد 40 + 60'), tr('السلوك والمشاركة والتطبيق (40) + المشاريع والعملي (60) — بعد اكتمال الرصد'))}
+    ${opt('final', tr('رصد الدرجات النهائية'), tr('البنائي والمشاريع والاختبار والمجموع — بعد اكتمال الرصد'))}
   </div>`, { label: tr('كشف الدرجات') });
   sh.sheet.addEventListener('click', (e) => {
     const b = e.target.closest('[data-part]');
@@ -4628,12 +4673,54 @@ async function printHTML(R, html, title) {
   // طباعة المتصفح تعيد العنوان بنفسها؛ غيرها (أندرويد/غير مدعوم/خطأ) نعيده هنا لعنوان التطبيق الأصلي
   if (how !== 'web') setTimeout(() => { document.title = platform.appTitle; }, 1500);
 }
+// ===== قاعدة الإكمال: لا يُصدَّر الكشف الرسمي/النهائي (Excel، رصد 40 + 60، الرصد النهائي) وفيه رصد ناقص =====
+const OFFICIAL_PARTS = ['final', 'r4060'];
+/** true = جاهز للتصدير. وإلا يعرض ما ينقص بالضبط (أي أسبوع، أي طلاب، أي بند) مع زر يفتحه، ويرجع false. */
+function officialGate(c) {
+  const d = c.data || dataOf(c.id);
+  const n = c.names.length;
+  if (!n) { toast(tr('لا يوجد طلاب في هذا الصف')); return false; }
+  const m = missingForOfficial(d, n);
+  if (!m.count) return true;
+  const own = !!cls(c.id) && !c.data; // صف المعلم نفسه (لا شعبة يتابعها رئيس القسم)
+  const MAXL = 8; // قائمة طويلة: أول ٨ ثم «و N آخرون»
+  const who = (list, labels) => list.slice(0, MAXL).map((x) => `<li><b>${esc(c.names[x.idx])}</b> <small class="muted">${x.items.map((k) => esc(labels[k])).join(tr('، '))}</small></li>`).join('')
+    + (list.length > MAXL ? `<li class="muted">${T`و ${ar(list.length - MAXL)} آخرون`}</li>` : '');
+  // رئيس القسم (شعبة من صفحة «القسم»): نفس الأزرار — تفتح الشعبة («افتح الشعبة») على الأسبوع الناقص
+  const head = !own && C.role === 'head' && /^sec:/.test(String(c.id));
+  const openBtn = (tab, label) => (own || head ? `<button type="button" class="btn sm primary gate-open" data-gate-open="${tab}">${label}</button>` : '');
+  const block = (title, cnt, tab, btn, list) => `<div class="card flat gate-wk"><div class="row" style="align-items:center;gap:8px"><strong class="grow">${title} <small class="muted">${T`${students(cnt)} ناقص`}</small></strong>${openBtn(tab, btn)}</div><ul class="gate-list" style="margin:6px 0 0;padding-inline-start:18px">${list}</ul></div>`;
+  const weeks = m.weeks.map((x) => block(T`الأسبوع ${ar(x.week)}`, x.students.length, x.week, T`افتح الأسبوع ${ar(x.week)}`, who(x.students, CRIT.map((cr) => cr.label)))).join('');
+  const fin = m.fin.length ? block(tr('المشاريع والاختبار العملي'), m.fin.length, 'fin', tr('افتح الدرجات النهائية'), who(m.fin, FINS.map((f) => f.label))) : '';
+  const sh = openSheet(T`<h2>${icon('warn')} الرصد لم يكتمل بعد</h2>
+    <p class="hint">لا يُصدَّر الكشف الرسمي قبل اكتمال الرصد. الأسابيع المحسوبة: 1–${ar(m.cw)} (أسبوع الغياب لا يُحسب على الطالب). أكمل الخانات التالية ثم صدّر:</p>
+    ${m.cw > CONFIG.weeks ? T`<p class="hint" data-gate-why>${icon('info')} الأسبوع ${ar(m.cw)} محسوب لأن فيه رصدًا أو غيابًا، فصارت الأسابيع المحسوبة ${ar(m.cw)} بدل ${ar(CONFIG.weeks)}.</p>` : ''}
+    ${!own && !head ? T`<p class="hint" data-gate-why>${icon('info')} أكمل الرصد من الصف نفسه (أو يكمله معلم الشعبة)، ثم صدّر الكشف.</p>` : ''}
+    <div class="stack gate-missing">${weeks}${fin}</div>
+    <div class="actions"><button type="button" class="btn" data-x>إغلاق</button></div>`, { label: tr('الرصد لم يكتمل بعد') });
+  sh.sheet.addEventListener('click', (e) => {
+    if (e.target.closest('[data-x]')) { sh.close(); return; }
+    const b = e.target.closest('[data-gate-open]');
+    if (!b) return;
+    sh.close();
+    const v = b.dataset.gateOpen;
+    const tab = v === 'fin' ? 'fin' : Number(v);
+    const first = tab === 'fin' ? (m.fin[0] ? m.fin[0].idx : null) : ((m.weeks.find((x) => x.week === tab) || { students: [] }).students[0] || {}).idx;
+    S.ui.selected = null; setFilter(tab === 'fin' ? 'all' : 'missing');
+    if (tab === 'fin') S.ui.missingOnly = true;
+    if (head) { deptOpen(c.id, { tab, scrollTo: first != null ? first : null }); return; }
+    S.ui.tab[c.id] = tab;
+    go('class', { id: c.id, tab, scrollTo: first != null ? first : null });
+  });
+  return false;
+}
 async function printReport(kind, c, idx, part = 'all') {
   if (!c) return;
   if (S.dirty.size) await flushSave();
+  if (kind === 'grades' && OFFICIAL_PARTS.includes(part) && !officialGate(c)) return;
   let R;
   try { R = await import('./reports.js'); } catch { toast(tr('تعذّر تجهيز التقرير'), { err: true }); return; }
-  const args = { classLabel: c.label, names: c.names, data: c.data || dataOf(c.id), settings: S.settings, idx };
+  const args ={ classLabel: c.label, names: c.names, data: c.data || dataOf(c.id), settings: S.settings, idx };
   const html = kind === 'attendance' ? R.attendanceReportHTML(args) : kind === 'student' ? R.studentReportHTML(args) : R.gradesReportHTML({ ...args, part });
   let css = document.getElementById('report-css');
   if (!css) { css = document.createElement('style'); css.id = 'report-css'; document.head.appendChild(css); }
@@ -4641,7 +4728,10 @@ async function printReport(kind, c, idx, part = 'all') {
   let root = document.getElementById('print-root');
   if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.appendChild(root); }
   root.innerHTML = html;
-  const title = kind === 'attendance' ? T`كشف_الحضور_${c.label}` : kind === 'student' ? T`تقرير_${c.names[idx]}` : T`كشف_الدرجات_${c.label}`;
+  // اسم ملف PDF يميّز نوع الكشف (الشامل، الفترتان، رصد 40 + 60، الرصد النهائي، الحضور، تقرير طالب)
+  const title = kind === 'attendance' ? R.reportTitle('attendance', c.label)
+    : kind === 'student' ? R.reportTitle('student', `${c.names[idx]} ${c.label}`)
+    : R.reportTitle(part, c.label);
   document.title = title.replace(/[\\/:*?"<>|]+/g, '_');
   let how = '';
   try {
@@ -4808,16 +4898,19 @@ async function doWipe() {
 // =====================================================================
 // تصدير الإكسل ومشاركة البطاقة
 // =====================================================================
-async function exportXlsx(id) { const c = cls(id); if (c) await exportXlsxFor(c); }
-async function exportXlsxFor(c) {
+// draft=true: «كشف متابعة — غير نهائي» (زر «تصدير Excel» في صفحة الصف) — في أي وقت، الناقص فارغ والمجاميع على المرصود.
+// draft=false: الكشف الرسمي (شاشة التقارير) — لا يُصدَّر قبل اكتمال الرصد.
+async function exportXlsx(id, opts) { const c = cls(id); if (c) await exportXlsxFor(c, opts); }
+async function exportXlsxFor(c, { draft = false } = {}) {
   if (S.dirty.size) await flushSave();
+  if (!draft && !officialGate(c)) return; // الكشف الرسمي: لا يُصدَّر قبل اكتمال الرصد
   const close = toast(tr('جارٍ تجهيز الكشف…'), { ms: 0 });
   try {
     const { buildWorkbook, exportFileName } = await import('./xlsx-export.js');
-    const blob = await buildWorkbook({ classLabel: c.label, names: c.names, data: c.data || dataOf(c.id), settings: S.settings });
+    const blob = await buildWorkbook({ classLabel: c.label, names: c.names, data: c.data || dataOf(c.id), settings: S.settings, draft });
     close();
-    const r = await platform.saveFile(exportFileName(c.label), blob, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    if (r !== 'cancelled') toast(tr('جاهز ✓ كشف الإكسل'));
+    const r = await platform.saveFile(exportFileName(c.label, { draft }), blob, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    if (r !== 'cancelled') toast(draft ? tr('جاهز ✓ كشف المتابعة (غير نهائي)') : tr('جاهز ✓ كشف الإكسل'));
   } catch {
     close();
     toast(tr('تعذّر إنشاء ملف الإكسل'), { err: true });
@@ -4999,7 +5092,7 @@ function Live() {
 // على الكمبيوتر (وضع الإدارة): اختيار صف لعرضها للطلاب على نفس الشاشة
 function RemotePresent() {
   if (!S.classes.length) {
-    return T`${appbar({ title: tr('عرض للطلاب'), backBtn: false })}<div class="wrap"><div class="empty card">${ART_EMPTY}<h2>لا توجد صفوف بعد</h2><p>أنشئ الصفوف من «الأدوات ← إنشاء صفوف من ملف».</p></div></div>`;
+    return T`${appbar({ title: tr('عرض للطلاب'), backBtn: false })}<div class="wrap"><div class="empty card">${ART_EMPTY}<h2>لا توجد صفوف بعد</h2><p>أنشئ الصفوف من «الإدارة ← إنشاء صفوف من ملف».</p></div></div>`;
   }
   if (!S.ui.presentPick || !cls(S.ui.presentPick)) S.ui.presentPick = S.classes[0].id;
   const c = cls(S.ui.presentPick);
@@ -5323,7 +5416,7 @@ function liveSend(msg) {
 }
 function sendHello() {
   const c = cls(L.classId);
-  liveSend({ type: 'hello', lang: lang(), mode: L.mode, allowEdit: displayEditAllowed(), showIssues: !!S.settings.liveShowIssues, teacher: S.settings.teacher, subject: S.settings.subject, classLabel: L.mode === 'manage' ? '' : (c ? c.label : ''), criteria: CRIT.map((x) => x.label), finals: FINS.map((f) => ({ label: f.label, max: f.max })) });
+  liveSend({ type: 'hello', lang: lang(), mode: L.mode, allowEdit: displayEditAllowed(), showIssues: !!S.settings.liveShowIssues, teacher: S.settings.teacher, subject: S.settings.subject, classLabel: L.mode === 'manage' ? '' : (c ? c.label : ''), criteria: CRIT.map((x) => x.label), slots: SLOT_OF, weights: WEIGHTS, finals: FINS.map((f) => ({ label: f.label, max: f.max })) });
 }
 function sendSnapshot() {
   if (L.mode === 'manage') return;
@@ -5356,7 +5449,8 @@ function applyEditOp(c, m) {
   const w = Number(m.week);
   const okWeek = Number.isInteger(w) && w >= 1 && w <= ALL_WEEKS;
   if (m.kind === 'item' && okWeek) {
-    const k = Number(m.k);
+    // k = خانة التخزين [b, t, a, p] (نفس ترقيم شاشات العرض القديمة) → البند الظاهر؛ «الأدوات» المحذوفة تُرفض
+    const k = SLOT_OF.indexOf(Number(m.k));
     if (!(k >= 0 && k < ITEMS)) return null;
     const res = m.value == null ? { ok: true, value: null } : parseScore(String(m.value), CONFIG.itemMax);
     if (!res.ok) return null;
@@ -5444,7 +5538,8 @@ function livePatchItems(classId, w, i, ack) {
   if (L.mode === 'manage' || L.classId !== classId || L.state !== 'connected') return;
   if (L.scope.kind === 'student' && L.scope.idx !== i) return;
   const c = cls(classId); const o = displayOpts(c); const d = dataOf(classId);
-  liveSend({ type: 'patch', kind: 'items', week: w, idx: i, values: getItems(d, w, i), absent: isAbsent(d, w, i), star: o.stars && isStar(d, w, i), starRaw: isStar(d, w, i), issue: o.issues && !o.hidden.has(i) && weekIssues(d, w, i).length > 0, ack });
+  // values = مصفوفة التخزين كاملة [b, t, a, p] (الأدوات null) — نفس شكل الرسائل القديمة فلا تختلط البنود
+  liveSend({ type: 'patch', kind: 'items', week: w, idx: i, values: getSlots(d, w, i), absent: isAbsent(d, w, i), star: o.stars && isStar(d, w, i), starRaw: isStar(d, w, i), issue: o.issues && !o.hidden.has(i) && weekIssues(d, w, i).length > 0, ack });
 }
 function livePatchFin(classId, i, ack) {
   if (L.mode === 'manage' || L.classId !== classId || L.state !== 'connected') return;
@@ -5510,6 +5605,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'print-student': printReport('student', cls(el.dataset.id), +el.dataset.idx); break;
+    case 'report-4060': pick4060(cls(el.dataset.id)); break;
     case 'cert-student': openCertificate(cls(el.dataset.id), +el.dataset.idx); break;
     case 'challenge': showChallenge(); break;
     case 'open-class': S.ui.selected = null; setFilter('all'); go('class', { id: el.dataset.id }); break;
@@ -5605,7 +5701,7 @@ document.addEventListener('click', async (e) => {
       if (row && row.tagName === 'TR') rerenderList(); else if (row) row.outerHTML = stuRow(c, d, w, i);
       refreshStudent(c, w, i);
       if (on) {
-        toast(T`${c.names[i].split(' ')[0]}: غائب (أصفار)`, { ms: 10000, action: { label: tr('تراجع'), fn: () => {
+        toast(T`${c.names[i].split(' ')[0]}: غائب (لا يُحسب عليه)`, { ms: 10000, action: { label: tr('تراجع'), fn: () => {
           setAbsent(d, w, i, false); prev.forEach((v, k) => setItem(d, w, i, k, v));
           markDirty(c.id); livePatchItems(c.id, w, i);
           if (route().name === 'class') repaintRow(c, w, i);
@@ -5635,7 +5731,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'missing-toggle': setFilter(S.ui.missingOnly ? 'all' : 'missing'); rerenderList(); break;
-    case 'box': openPicker(cls(p.id), p.tab, +el.dataset.idx, +el.dataset.k); break;
+    case 'box': (ND_M ? ndmPicker : openPicker)(cls(p.id), p.tab, +el.dataset.idx, +el.dataset.k); break;
     case 'fin-box': {
       const c = cls(p.id); const i = +el.dataset.idx; const k = +el.dataset.k;
       const res = await keypad({ title: `${FINS[k].label} — ${c.names[i]}`, max: FINS[k].max, value: getFin(dataOf(c.id), i)[k] });
@@ -5658,7 +5754,8 @@ document.addEventListener('click', async (e) => {
     case 'class-menu': showClassMenu(p); break;
     case 'open-student': {
       const idx = +el.dataset.idx;
-      if (ND && WIDE.matches && r.name === 'class') openStuSheet(cls(p.id), idx, p.tab);
+      if (ND_M && !WIDE.matches && r.name === 'class') ndmStuSheet(cls(p.id), idx, p.tab);
+      else if (ND && WIDE.matches && r.name === 'class') openStuSheet(cls(p.id), idx, p.tab);
       else if (ASIDE.matches && r.name === 'class' && !S.ui.sideHidden) { S.ui.selected = { id: p.id, idx }; refreshAside(); revealAside(); }
       else go('student', { id: p.id, idx, week: typeof p.tab === 'number' ? p.tab : null });
       break;
@@ -5685,7 +5782,8 @@ document.addEventListener('click', async (e) => {
       toast(tr('أُضيف تاريخ اليوم'));
       break;
     }
-    case 'export-xlsx': exportXlsx(el.dataset.id); break;
+    case 'export-xlsx': exportXlsx(el.dataset.id, { draft: true }); break; // صفحة الصف: «متابعة» دائمًا
+    case 'export-xlsx-official': exportXlsx(el.dataset.id); break;       // شاشة التقارير: الرسمي (بعد اكتمال الرصد)
     case 'go-live': if (L.classId !== el.dataset.id) { L.classId = el.dataset.id; L.scope = { kind: 'class', idx: 0 }; liveResync(L.classId); } go('live'); break;
     case 'backup': doBackup(); break;
     case 'restore': doRestore(); break;
@@ -5840,8 +5938,518 @@ document.addEventListener('click', async (e) => {
   }
 });
 
+// =====================================================================
+// التصميم الجديد للجوال (ND_M) — مقفل حتى يعتمده صاحب التطبيق (CONFIG.newPhoneDesign). الأنماط في nd-m.css.
+// كل ما هنا لا يُستدعى إلا مع ND_M؛ الجوال الحالي والكمبيوتر لا يتأثران.
+// =====================================================================
+const NDM_SVG = {
+  userX: '<path d="M15 20a6 6 0 0 0-12 0"/><circle cx="9" cy="9" r="4"/><path d="M17 8l5 5M22 8l-5 5"/>',
+  grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>',
+  sliders: '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>',
+  backspace: '<path d="M21 5H8.5L3 12l5.5 7H21a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M12 9l6 6M18 9l-6 6"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9M12 3C9.5 5.7 8.2 8.7 8.2 12s1.3 6.3 3.8 9"/>',
+  key: '<circle cx="7.5" cy="15.5" r="4"/><path d="M10.4 12.6 20 3M15.5 7.5l2.5 2.5M18 5l2 2"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
+  text: '<path d="M4 7V5h16v2M9 19h6M12 5v14"/>',
+};
+const mIcon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${NDM_SVG[n] || ND_SVG[n] || ''}</svg>`;
+const ndmMax = () => CONFIG.itemMax * ITEMS;
+/** حلقة نسبة الرصد (أخضر مكتمل، أصفر ناقص، رمادي ما بدأ) */
+function ndmRing(pct, st) {
+  const r = 16; const c = 2 * Math.PI * r;
+  return `<span class="ndm-ring ${st}" role="img" aria-label="${esc(tr('نسبة الرصد'))} ${ar(pct)}%"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="${r}" class="bg"/><circle cx="20" cy="20" r="${r}" class="fg" stroke-dasharray="${((c * pct) / 100).toFixed(1)} ${c.toFixed(1)}"/></svg><b class="num">${st === 'none' ? '·' : st === 'done' ? icon('check') : ar(pct)}</b></span>`;
+}
+function ndmClassRow(c) {
+  const w = ndWeek(); const s = ndWeekStat(c, w);
+  const sub = s.n ? `${students(s.n)} · ${s.st === 'none' ? tr('ما بدأ') : T`الأسبوع ${ar(w)}`}` : tr('بلا طلاب بعد');
+  return `<button type="button" class="list-item ndm-crow" data-act="open-class" data-id="${esc(c.id)}">${ndmRing(s.pct, s.st)}<span class="grow"><b>${esc(c.label)}</b><small class="num">${esc(sub)}</small></span>${icon('fwd')}</button>`;
+}
+/** الرئيسية: سطر التاريخ والتحية والجرس، ثم «حصصي» بالشكل الجديد، ثم «صفوفي» مختصرة */
+function ndmHomeHTML(body, loginBtn) {
+  const day = myDayCard();
+  const tName = String(S.settings.teacher || '').replace(/^\s*(أ\.|أ\s|الأستاذ|استاذ|أستاذ)\s*/, '').trim();
+  const d = new Date();
+  const date = `${ndDateLine()}${S.classes.length ? ' · ' + T`الأسبوع ${ar(ndWeek())}` : ''}`;
+  const g = d.getHours() < 12 ? tr('صباح الخير') : tr('مساء الخير');
+  const hello = tName ? T`${g}، أ. ${tName}` : g;
+  const many = S.classes.length > 5;
+  const list = S.classes.length
+    ? `<div class="ndm-sec-h"><h2>${esc(tr('صفوفي'))}</h2><button type="button" class="ndm-all" data-act="nav" data-to="classes">${esc(T`الكل ${ar(S.classes.length)}`)}</button></div>
+      <div class="list ndm-clist">${S.classes.slice(0, many ? 4 : 5).map(ndmClassRow).join('')}</div>`
+    : body;
+  return `<header class="appbar ndm-hero-h"><div class="appbar-row"><div class="ndm-hello"><small class="num">${esc(date)}</small><h1>${esc(hello)}</h1></div>${loginBtn}${bellBtn()}</div></header>
+    <div class="wrap stack home-wrap ndm-home">${movedHTML()}${day}${list}
+      <p class="hint version-line num" data-testid="app-version">${platform.isNative || REMOTE ? T`الإصدار ${ar(CONFIG.version)}` : T`<button type="button" class="ver-check" data-act="update-check">${icon('refresh')} الإصدار ${ar(CONFIG.version)} · ابحث عن تحديث</button>`}</p>
+    </div>`;
+}
+/** تبويب «صفوفي»: كل الصفوف + أضف صفًا + تحدي الشعب */
+function ClassesM() {
+  if (!ND_M) return Home();
+  if (C.loading) return Home();
+  const ch = S.classes.filter((c) => c.names.length).length >= 2 ? T`<button type="button" class="card challenge-card" data-act="challenge"><span class="ch-ico" aria-hidden="true">⚔️</span><span class="grow"><strong>تحدي الشعب</strong><small>أي شعبة أكثر نجوم وحضور؟ اعرضها للطلاب</small></span>${icon('next')}</button>` : '';
+  return `${appbar({ title: tr('صفوفي'), backBtn: false, save: true })}
+    <div class="wrap stack ndm-classes">${S.classes.length ? `<div class="list ndm-clist">${S.classes.map(ndmClassRow).join('')}</div>` : ''}
+      <button type="button" class="card add-card" data-act="new-class">${icon('plus')}<span>${esc(tr('أضف صفًا'))}</span></button>${ch}</div>`;
+}
+/** شريط التبويب: اليوم، صفوفي، التقارير، الإعدادات (الإدارة والعرض والقسم من «الإعدادات») */
+function ndmTabs(cur) {
+  const sel = ['tools', 'live', 'dept', 'schedule'].includes(cur) ? 'settings' : cur;
+  const nReq = REMOTE ? 0 : openSubsForMe().length;
+  const items = [['home', ndIcon('sun'), tr('اليوم')], ['classes', icon('users'), tr('صفوفي')], ['reports', icon('sheet'), tr('التقارير')], ['settings', icon('gear'), tr('الإعدادات')]];
+  return items.map(([n, ic, label]) => `<button type="button" class="tab" data-act="nav" data-to="${n}" ${sel === n ? 'aria-current="page"' : ''} title="${esc(label)}"><span class="tab-ico">${ic}${n === 'home' && nReq ? `<b class="tab-bdg num" aria-label="${esc(T`${ar(nReq)} طلب احتياط`)}">${ar(nReq)}</b>` : ''}</span><span class="tab-label">${esc(label)}</span></button>`).join('');
+}
+/** البطاقة الكبيرة: الحصة الجارية (أو التالية اليوم) مع الوقت الباقي وزر «افتح الصف» */
+function ndmHeroHTML(L0, hm) {
+  const { x, kind, r } = L0;
+  const mins = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+  const d0 = new Date(); const cur = d0.getHours() * 60 + d0.getMinutes() + d0.getSeconds() / 60;
+  const s = mins(x.t); const e = mins(x.end);
+  const now = x.t <= hm;
+  const span = x.span === 2 ? 2 : 1; const seg = (e - s) / span;
+  const bars = Array.from({ length: span }, (_, j) => `<span><i style="width:${Math.max(0, Math.min(100, ((cur - s - j * seg) / Math.max(1, seg)) * 100)).toFixed(0)}%"></i></span>`).join('');
+  const own = kind === 'mine' && S.classes.find((k) => k.label === x.label);
+  let done = '';
+  if (own && own.names.length) {
+    const dd = dataOf(own.id); const n = own.names.length;
+    const t0 = S.ui.tab[own.id] ?? firstIncompleteWeek(dd, n);
+    const w = typeof t0 === 'number' ? t0 : ndWeek();
+    done = `<span>${esc(T`رُصد ${ar(n - weekRemaining(dd, w, n))}`)}/${ar(n)}</span>`;
+  }
+  const left = now ? T`باقي ${ar(Math.max(0, Math.ceil(e - cur)))} د` : T`بعد ${ar(Math.max(1, Math.ceil(s - cur)))} د`;
+  const head = `${now ? tr('الحين') : tr('التالية')} · ${lessonPer(x)}`;
+  const act = own ? `<button type="button" class="ndm-open" data-act="open-class" data-id="${esc(own.id)}">${esc(tr('افتح الصف'))} ${icon('fwd')}</button>`
+    : kind === 'cover' ? `<p class="ndm-hero-note">${esc(T`احتياط: بتاخذ حصة ${r.from.name}`)}</p>` : '';
+  return `<div class="ndm-hero ${now ? 'now' : 'next'}" data-testid="ndm-now"><div class="ndm-now"><span class="live" aria-hidden="true"></span>${esc(head)}</div>
+    <h2>${esc(x.label)}</h2>
+    <div class="ndm-meta num"><span>${ar(ndHM(x.t))} – ${ar(ndHM(x.end))}</span><b>${esc(left)}</b>${done}</div>
+    ${now ? `<div class="ndm-hbar" role="progressbar" aria-label="${esc(tr('الوقت المنقضي من الحصة'))}">${bars}</div>` : ''}${act}</div>`;
+}
+/** «حصصي» بالتصميم الجديد: اليوم|بكرة، البطاقة الكبيرة، شريط الحصص، «بغيب بكرة؟» و«استئذان طارئ»، والطلبات */
+function ndmDayHTML(o) {
+  const { view, key, tK, nK, hm, todaySchool, mineOn, covers, hasTt, empty, open, mineHTML, coversHTML, canAsk, absentLabel, leftFree } = o;
+  const ls = (view === 'today' && !todaySchool ? [] : myLessons(key)).map((x) => ({ x, kind: 'mine' }));
+  for (const r of covers.filter((q) => q.date === key)) for (const x of r.lessons) ls.push({ x, kind: 'cover', r });
+  ls.sort((a, b) => a.x.t.localeCompare(b.x.t));
+  let heroI = -1;
+  if (key === tK && todaySchool) {
+    heroI = ls.findIndex(({ x }) => !x.meet && x.t <= hm && hm < x.end);
+    if (heroI < 0) heroI = ls.findIndex(({ x }) => !x.meet && x.t > hm);
+  }
+  const rowHTML = ({ x, kind, r }) => {
+    const done = key === tK && x.end <= hm; const now = key === tK && x.t <= hm && hm < x.end;
+    let c = done ? 'done' : now ? 'now' : ''; let tag = '';
+    if (kind === 'cover') { c += ' cover'; tag = tr('احتياط'); } else if (x.meet) c += ' meet';
+    else {
+      const q = mineOn.find((m) => m.lessons.some((y) => lessonId(y) === lessonId(x)));
+      if (q && q.takenBy) { c += ' covered'; tag = T`يغطيها ${q.takenBy.name}`; } else if (q) { c += ' pending'; tag = tr('بانتظار معلم احتياط'); }
+    }
+    const own = kind === 'mine' && !x.meet && S.classes.find((k) => k.label === x.label);
+    const inner = `<small class="num">${done ? icon('check') : ''}<span>${ar(ndHM(x.t))}${tag ? ` · ${esc(tag)}` : ''}</span></small><b>${esc(x.label)}</b>`;
+    const attrs = `class="sd-row ndm-les ${c}" data-t="${esc(x.t)}"${kind === 'cover' ? ' data-testid="sd-cover"' : ''}`;
+    return own ? `<button type="button" ${attrs} data-act="open-class" data-id="${esc(own.id)}">${inner}</button>` : `<div ${attrs}>${inner}</div>`;
+  };
+  const hero = heroI >= 0 ? ndmHeroHTML(ls[heroI], hm) : '';
+  const strip = ls.filter((_, j) => j !== heroI);
+  const list = hasTt || covers.length ? (strip.length ? `<div class="sd-list ndm-strip" data-day="${key}">${strip.map(rowHTML).join('')}</div>` : hero ? '' : `<p class="hint sd-empty">${esc(empty)}</p>`) : '';
+  const seg = hasTt || covers.length ? `<div class="seg sd-seg ndm-seg" role="group" aria-label="${esc(tr('حصصي'))}"><button type="button" data-act="day-view" data-v="today" aria-pressed="${view === 'today'}">${esc(tr('اليوم'))}</button><button type="button" data-act="day-view" data-v="next" aria-pressed="${view === 'next'}">${esc(dayLabel(nK))}</button></div>` : '';
+  const acts = canAsk ? `<div class="ndm-acts ${leftFree.length ? '' : 'one'}"><button type="button" class="btn sd-btn" data-act="sub-absent">${icon('calendar')} ${esc(absentLabel)}</button>${leftFree.length ? `<button type="button" class="btn sd-btn sd-urgent" data-act="sub-urgent">${icon('bolt')} ${esc(tr('استئذان طارئ'))}</button>` : ''}</div>` : '';
+  return `<section class="my-day ndm-day" data-testid="my-day" aria-label="${esc(tr('حصصي'))}">${seg}${hero}${list}${acts}${open.map(subAlertHTML).join('')}${mineHTML}${coversHTML}</section>`;
+}
+/** شاشة الصف (أ): رأس بسطرين — رجوع، الاسم، زر الأسبوع، «⋯» — ثم البحث وبداخله الفلتر، وشريط تقدّم رفيع */
+function ndmSubText(c, d, w) {
+  const n = c.names.length;
+  if (w === 'fin') return `${students(n)} · ${finalsRemaining(d, n) ? T`باقي ${ar(finalsRemaining(d, n))}` : tr('مكتملة ✓')}`;
+  return `${students(n)} · ${T`رُصد ${ar(n - weekRemaining(d, w, n))}`}`;
+}
+function ndmProg(c, d, w) {
+  const n = c.names.length;
+  if (!n) return '';
+  let done = 0; let part = 0;
+  c.names.forEach((_, i) => {
+    if (w === 'fin') { const f = getFin(d, i); if (f.every((v) => v != null)) done++; else if (f.some((v) => v != null)) part++; } else if (studentComplete(d, w, i)) done++; else if (getItems(d, w, i).some((v) => v != null)) part++;
+  });
+  return `<i style="width:${((done / n) * 100).toFixed(1)}%"></i><u style="width:${((part / n) * 100).toFixed(1)}%"></u>`;
+}
+function ndmWeekBtn(c, d, w) {
+  const n = c.names.length;
+  const st = w === 'fin' ? (n && !finalsRemaining(d, n) ? 'done' : 'part') : ndWeekState(c, d, w);
+  return `<button type="button" class="ndm-wk ${st}" id="ndm-wk" data-act="week-pick" aria-label="${esc(tr('اختر الأسبوع'))}"><span class="d" aria-hidden="true"></span><span class="num">${esc(w === 'fin' ? tr('النهائية') : T`الأسبوع ${ar(w)}`)}</span>${mIcon('down')}</button>`;
+}
+function ndmFBtn(c, d, w) {
+  const fin = w === 'fin';
+  const f = S.ui.filter || 'all';
+  const on = fin ? !!S.ui.missingOnly : f !== 'all';
+  const cnt = !on ? '' : fin ? finalsRemaining(d, c.names.length) : filterCount(c, d, w, f);
+  const lbl = fin ? tr('لم يُرصد فقط') : tr('فلتر الطلاب');
+  return `<button type="button" class="ndm-fbtn ${on ? 'on' : ''}" id="ndm-fbtn" data-act="${fin ? 'missing-toggle' : 'filter-sheet'}" aria-pressed="${on}" aria-label="${esc(lbl)}" title="${esc(lbl)}">${icon('filter')}${on ? `<span class="num">${ar(cnt)}</span>` : ''}</button>`;
+}
+function ndmClassHead(c, d, p) {
+  const w = p.tab;
+  return `<div class="cls-head ndm-head">
+    <div class="ndm-r1">
+      <button type="button" class="icon-btn ndm-ib" data-act="back" aria-label="${esc(tr('رجوع'))}">${icon('back')}</button>
+      <div class="ndm-t"><h1>${esc(c.label)}</h1><small class="num" id="ndm-sub">${esc(ndmSubText(c, d, w))}</small></div>
+      ${ndmWeekBtn(c, d, w)}
+      <button type="button" class="icon-btn ndm-ib" data-act="class-menu" aria-label="${esc(tr('خيارات الصف'))}">${icon('more')}</button>
+    </div>
+    <div class="ndm-r2"><div class="search ndm-search">${icon('search')}<input class="input" type="search" data-search placeholder="${esc(tr('ابحث عن طالب'))}" value="${esc(S.ui.search)}" aria-label="${esc(tr('ابحث عن طالب'))}" autocomplete="off">${ndmFBtn(c, d, w)}</div></div>
+    <div class="ndm-prog" id="ndm-prog" aria-hidden="true">${ndmProg(c, d, w)}</div>
+    ${REMOTE ? `<div class="host-ctl" data-host>${hostCtlHTML()}</div>` : ''}
+  </div>`;
+}
+/** تحديث الرأس بعد أي رصد/فلتر (يُستدعى من paintNdHead) */
+function ndmPaintHead(c, d, w) {
+  const sub = document.getElementById('ndm-sub'); if (sub) sub.textContent = ndmSubText(c, d, w);
+  const pr = document.getElementById('ndm-prog'); if (pr) pr.innerHTML = ndmProg(c, d, w);
+  const wk = document.getElementById('ndm-wk'); if (wk) wk.outerHTML = ndmWeekBtn(c, d, w);
+  const fb = document.getElementById('ndm-fbtn'); if (fb) fb.outerHTML = ndmFBtn(c, d, w);
+}
+function ndmSort(c, d, w, idxs) {
+  const m = S.ui.msort;
+  if (m === 'name') return idxs.slice().sort((a, b) => arCompare(c.names[a], c.names[b]) || a - b);
+  if (m === 'total') {
+    const v = (i) => (w === 'fin' ? finalTotal(d, i) : isAbsent(d, w, i) ? -1 : weekTotal(d, w, i));
+    return idxs.slice().sort((a, b) => (v(b) ?? -2) - (v(a) ?? -2) || a - b);
+  }
+  return idxs;
+}
+/** شريط الأوامر السفلي (قريب من الإبهام): تراجع، عشوائي، اعرض، «الكل ٥ للباقين» */
+function ndmBar(c, w) {
+  const undoOn = S.ui.undo && S.ui.undo.classId === c.id && S.ui.undo.week === w;
+  const live = REMOTE ? `data-act="present" data-id="${c.id}"` : `data-act="go-live" data-id="${c.id}"`;
+  const fin = w === 'fin';
+  return `<div class="ndm-bar" role="toolbar" aria-label="${esc(tr('أدوات الصف'))}">
+    <button type="button" class="ndm-ab" data-act="undo-bulk" ${undoOn ? `title="${esc(T`تراجع عن «${S.ui.undo.label}»`)}"` : 'disabled'}>${icon('undo')}<span>${esc(tr('تراجع'))}</span></button>
+    ${fin ? '' : `<button type="button" class="ndm-ab" data-act="random-pick">${icon('shuffle')}<span>${esc(tr('عشوائي'))}</span></button>`}
+    <button type="button" class="ndm-ab" ${live}>${icon('monitor')}<span>${esc(tr('اعرض'))}</span></button>
+    <button type="button" class="ndm-ab pri" ${fin ? 'data-act="fill-fin" data-k="all"' : 'data-act="fill" data-k="all"'}>${icon('check')}<b class="num">${esc(fin ? tr('الكل كامل') : T`الكل ${ar(CONFIG.itemMax)}`)}</b><small>${esc(tr('للباقين'))}</small></button>
+  </div>`;
+}
+function ndmTHead(w) {
+  const cols = w === 'fin'
+    ? FINS.map((x) => `<span>${esc(x.short || x.label)}</span>`).join('')
+    : CRIT.map((cr) => `<span>${esc(ITEMS > 3 ? cr.short : cr.label)}</span>`).join('');
+  return `<div class="ndm-th" aria-hidden="true"><span class="nm">${esc(tr('الطالب'))}</span>${cols}<span class="num">/${ar(w === 'fin' ? 100 : ndmMax())}</span></div>`;
+}
+function ndmWeek(c, d, w, visible, f, q) {
+  const rows = ndmSort(c, d, w, visible).map((i) => stuRow(c, d, w, i)).join('');
+  const empty = `<p class="hint ndm-empty">${f !== 'all' && !q ? filterEmpty(f) : tr('لا نتائج')}</p>`;
+  return `<div class="ndm-body">
+    <span id="week-status" hidden>${weekStatusHTML(d, w, c.names.length)}</span>
+    <div id="fbar" class="fbar">${filterStrip(c, d, w)}</div>
+    <div class="ndm-tbl" style="--n:${ITEMS}">${ndmTHead(w)}<div id="stu-list" class="ndm-list">${rows || empty}</div></div>
+    ${ndmBar(c, w)}
+  </div>`;
+}
+function ndmFin(c, d, idxs) {
+  const rows = ndmSort(c, d, 'fin', idxs).map((i) => finRow(c, d, i)).join('');
+  return `<div class="ndm-body">
+    <span id="week-status" hidden></span>
+    <div class="ndm-tbl fin" style="--n:${FINS.length}">${ndmTHead('fin')}<div id="stu-list" class="ndm-list">${rows || `<p class="hint ndm-empty">${tr('لا نتائج')}</p>`}</div></div>
+    <p class="hint ndm-fin-hint">${FINS.map((x) => T`${esc(x.label)} من ${ar(x.max)}`).join(' · ')}</p>
+    ${ndmBar(c, 'fin')}
+  </div>`;
+}
+/** سطر الطالب في الجدول: الرقم والاسم (⭐ وملاحظة)، خانة لكل بند، المجموع — والسحب يكشف «نجمة» و«غائب» */
+function ndmRow(c, d, w, i) {
+  const absent = isAbsent(d, w, i); const done = studentComplete(d, w, i); const t = weekTotal(d, w, i);
+  const star = isStar(d, w, i); const notes = getNotes(d, i).length; const issues = weekIssues(d, w, i).length;
+  return `<div class="srow ndm-row ${done ? 'complete' : ''} ${absent ? 'absent' : ''}" data-stu="${i}">
+    <span class="srow-num num">${ar(i + 1)}</span>
+    <button type="button" class="srow-name" data-act="open-student" data-idx="${i}"><span class="n num" aria-hidden="true">${ar(i + 1)}</span>${issues ? `<span class="issue-mark" title="${esc(tr('تنبيه هذا الأسبوع'))}">!</span>` : ''}<span class="nm">${esc(c.names[i])}</span>${star ? `<span class="name-star" title="${esc(tr('نجمة تميّز'))}">${icon('star')}</span>` : ''}${isTopStar(d, c.names.length, i) ? cupHTML() : ''}${notes ? `<span class="name-note" title="${esc(tr('ملاحظات'))}">${icon('note')}</span>` : ''}</button>
+    <div class="boxes" data-inputs>${absent ? absentPill() : rowBoxes(w, i, getItems(d, w, i), c.names[i])}</div>
+    <span class="srow-total num ${t === ndmMax() ? 'full' : ''} ${absent ? 'abs' : ''}" data-total>${t == null ? '' : fmt(t)}</span>
+    <span data-rowact hidden></span>
+    <span class="ndm-swipe"><button type="button" class="sw-star ${star ? 'on' : ''}" data-act="star" data-idx="${i}" aria-pressed="${star}" tabindex="-1">${icon('star')}<span>${esc(tr('نجمة'))}</span></button><button type="button" class="sw-abs ${absent ? 'on' : ''}" data-act="absent" data-idx="${i}" aria-pressed="${absent}" tabindex="-1">${mIcon('userX')}<span>${esc(absent ? tr('حاضر') : tr('غائب'))}</span></button></span>
+  </div>`;
+}
+// السحب الأفقي على سطر طالب يكشف «نجمة» و«غائب» (السحب العمودي يبقى تمريرًا عاديًا)
+if (ND_M) {
+  let sw = null;
+  const closeSwipe = (keep) => document.querySelectorAll('.ndm-row.swiped').forEach((r) => { if (r !== keep) r.classList.remove('swiped'); });
+  document.addEventListener('pointerdown', (e) => {
+    const t = e.target && e.target.closest ? e.target : null;
+    if (t && t.closest('.ndm-swipe')) return;
+    const row = t && t.closest('#stu-list .ndm-row');
+    closeSwipe(row);
+    if (row && row.classList.contains('swiped')) { row.classList.remove('swiped'); row.dataset.swAt = String(Date.now()); return; }
+    sw = row ? { row, x: e.clientX, y: e.clientY, id: e.pointerId, on: false, dx: 0 } : null;
+  }, true);
+  document.addEventListener('pointermove', (e) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const dx = e.clientX - sw.x; const dy = e.clientY - sw.y;
+    if (!sw.on) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { sw = null; return; }
+      if (Math.abs(dx) < 14) return;
+      sw.on = true;
+    }
+    sw.dx = dx;
+  }, true);
+  const end = (e) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const s0 = sw; sw = null;
+    if (!s0.on || Math.abs(s0.dx) < 36) return;
+    s0.row.dataset.swAt = String(Date.now());
+    s0.row.classList.add('swiped');
+    haptic('light');
+  };
+  document.addEventListener('pointerup', end, true);
+  document.addEventListener('pointercancel', (e) => { if (sw && e.pointerId === sw.id) sw = null; }, true);
+  // ضغطة ناتجة عن السحب لا تفتح لوحة الدرجات
+  document.addEventListener('click', (e) => {
+    const row = e.target && e.target.closest && e.target.closest('#stu-list .ndm-row');
+    if (!row || e.target.closest('.ndm-swipe')) return;
+    if (Date.now() - Number(row.dataset.swAt || 0) < 450) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+}
+/** لوحة الدرجات (04): تبويب لكل بند، أزرار من الكاملة إلى صفر بالأنصاف، مسح/غائب/تم — وتنتقل تلقائيًا للخانة التالية */
+function ndmPicker(c, w, i0, k0) {
+  let i = i0; let k = k0;
+  const max = CONFIG.itemMax;
+  const vals = Array.from({ length: max * 2 + 1 }, (_, j) => max - j / 2);
+  S.ui.pickIdx = i;
+  const unmark = () => document.querySelectorAll('#stu-list .box.sel').forEach((b) => b.classList.remove('sel'));
+  const s = openSheet('<div data-picker class="ndm-pk"></div>', { label: tr('اختيار الدرجة'), onClose: () => { S.ui.pickIdx = null; unmark(); syncFilter(); } });
+  s.sheet.classList.add('ndm-sheet');
+  const reveal = () => requestAnimationFrame(() => {
+    unmark();
+    const b = document.querySelector(`#stu-list [data-stu="${i}"] [data-act="box"][data-k="${k}"]`);
+    if (b) b.classList.add('sel');
+    const row = document.querySelector(`#stu-list [data-stu="${i}"]`);
+    if (!row) return;
+    const r = row.getBoundingClientRect(); const top = s.sheet.getBoundingClientRect().top;
+    if (r.bottom > top - 6 || r.top < 150) window.scrollBy({ top: r.bottom - (top - 16), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
+  const paint = () => {
+    const cur = getItems(dataOf(c.id), w, i);
+    const v = cur[k];
+    s.sheet.querySelector('[data-picker]').innerHTML = `
+      <div class="ndm-sh-h"><span class="ndm-av num" aria-hidden="true">${ar(i + 1)}</span><div class="grow"><h2>${esc(c.names[i])}</h2><small class="num">${esc(CRIT[k].label)} · ${esc(T`من ${ar(max)}`)}</small></div></div>
+      <div class="ndm-ctabs" role="tablist" style="--n:${ITEMS}">${CRIT.map((cr, j) => `<button type="button" role="tab" data-pk="${j}" aria-selected="${j === k}"><span>${esc(ITEMS > 3 ? cr.short : cr.label)}</span><b class="num">${cur[j] == null ? '—' : ar(cur[j])}</b></button>`).join('')}</div>
+      <div class="ndm-pad" role="group" aria-label="${esc(CRIT[k].label)}">${vals.map((x, j) => `<button type="button" class="pv ${j === 0 ? 'five' : ''} ${v === x ? 'on' : ''}" data-pv="${x}" aria-pressed="${v === x}"><b class="num">${ar(x)}</b>${j === 0 ? ` <small>${esc(tr('كاملة'))}</small>` : ''}</button>`).join('')}
+        <button type="button" class="pv fn" data-pv="clear" ${v == null ? 'disabled' : ''}>${mIcon('backspace')} ${esc(tr('مسح'))}</button>
+        <button type="button" class="pv fn abs" data-pv="absent">${mIcon('userX')} ${esc(tr('غائب'))}</button>
+        <button type="button" class="pv ok" data-pv="close">${esc(tr('تم'))}</button></div>
+      ${S.settings.autoAdvance ? `<p class="ndm-auto">${icon('refresh')} ${esc(tr('بعد كل درجة ينتقل للخانة التالية تلقائيًا'))}</p>` : ''}`;
+    reveal();
+  };
+  // الطالب التالي (بترتيب القائمة الظاهرة) الذي فيه خانة فارغة
+  const nextStu = () => {
+    const d = dataOf(c.id);
+    const order = [...document.querySelectorAll('#stu-list [data-stu]')].map((e) => +e.dataset.stu);
+    return order.slice(order.indexOf(i) + 1).find((j) => !isAbsent(d, w, j) && getItems(d, w, j).some((x) => x == null));
+  };
+  const commit = (val) => {
+    const { wasDone, nowDone } = changeItem(c, w, i, k, val);
+    haptic('light');
+    refreshStudent(c, w, i, { rerenderInputs: true });
+    if (val != null) {
+      const cur = getItems(dataOf(c.id), w, i);
+      const nk = [...Array(ITEMS).keys()].map((j) => (k + 1 + j) % ITEMS).find((j) => cur[j] == null);
+      if (nk != null) k = nk;
+      else {
+        if (!wasDone && nowDone) hideIfMissingOnly(i);
+        const j = S.settings.autoAdvance ? nextStu() : null;
+        if (j == null) { s.close(); return; }
+        i = j; S.ui.pickIdx = j;
+        k = Math.max(0, getItems(dataOf(c.id), w, j).findIndex((x) => x == null));
+      }
+    }
+    paint();
+  };
+  paint();
+  s.sheet.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-pk]');
+    if (tab) { k = +tab.dataset.pk; paint(); return; }
+    const b = e.target.closest('[data-pv]');
+    if (!b || b.disabled) return;
+    const v = b.dataset.pv;
+    if (v === 'close') { s.close(); return; }
+    if (v === 'clear') { commit(null); return; }
+    if (v === 'absent') {
+      const ab = document.querySelector(`#stu-list [data-stu="${i}"] [data-act="absent"]`);
+      s.close();
+      if (ab && !isAbsent(dataOf(c.id), w, i)) ab.click();
+      return;
+    }
+    commit(+v);
+  });
+}
+/** نافذة الطالب (05): غائب، نجمة، ملاحظة، ملاحظات بضغطة، وروابط صفحته والنقل */
+function ndmStuSheet(c, i, w) {
+  if (!c || i >= c.names.length) return;
+  const d = dataOf(c.id);
+  const wk = typeof w === 'number';
+  const abs = wk && isAbsent(d, w, i); const star = wk && isStar(d, w, i);
+  const t = wk ? weekTotal(d, w, i) : finalTotal(d, i);
+  const sub = wk ? `${T`الأسبوع ${ar(w)}`} · ${abs ? tr('غائب') : t == null ? tr('لم يكتمل بعد') : T`${fmt(t)} من ${ar(ndmMax())}`}` : `${tr('الدرجات النهائية')} · ${t == null ? tr('لم يكتمل بعد') : T`${fmt(t)} من ${ar(100)}`}`;
+  const QN = [tr('ممتاز اليوم'), tr('ما جاب الكتاب'), tr('كثير الكلام'), tr('متأخر')];
+  const li = (attrs, ic, title, small = '') => `<button type="button" class="list-item" ${attrs}><span class="ndm-ico">${ic}</span><span class="grow"><strong>${esc(title)}</strong>${small ? `<small>${esc(small)}</small>` : ''}</span>${icon('fwd')}</button>`;
+  const s = openSheet(`<div class="ndm-sh-h"><span class="ndm-av num" aria-hidden="true">${ar(i + 1)}</span><div class="grow"><h2>${esc(c.names[i])}${isTopStar(d, c.names.length, i) ? cupHTML() : ''}</h2><small class="num">${esc(sub)}</small></div></div>
+    ${wk ? `<div class="ndm-tiles">
+      <button type="button" class="ndm-tile t-abs ${abs ? 'on' : ''}" data-act="absent" data-idx="${i}" aria-pressed="${abs}">${mIcon('userX')}<span>${esc(abs ? tr('تسجيل حضور') : tr('غائب'))}</span></button>
+      <button type="button" class="ndm-tile t-star ${star ? 'on' : ''}" data-act="star" data-idx="${i}" aria-pressed="${star}">${icon('star')}<span>${esc(tr('نجمة'))}</span></button>
+      <button type="button" class="ndm-tile" data-act="quick-note" data-idx="${i}">${icon('note')}<span>${esc(tr('ملاحظة'))}</span></button></div>
+    <div class="ndm-lbl">${esc(tr('ملاحظة بضغطة'))}</div>
+    <div class="ndm-chips">${QN.map((x) => `<button type="button" class="ndm-chip" data-qn-quick="${esc(x)}">${esc(x)}</button>`).join('')}<button type="button" class="ndm-chip dash" data-act="quick-note" data-idx="${i}">${icon('plus')} ${esc(tr('اكتب'))}</button></div>` : ''}
+    <div class="list ndm-links">
+      ${li(`data-act="nd-stu-full" data-idx="${i}"`, icon('user'), tr('صفحة الطالب'), tr('كل أسابيعه وملاحظاته'))}
+      ${li(`data-act="share-student" data-id="${c.id}" data-idx="${i}"`, icon('share'), tr('لولي الأمر'), tr('مشاركة بطاقة الطالب مع ولي الأمر'))}
+      ${li(`data-act="cert-student" data-id="${c.id}" data-idx="${i}"`, icon('sparkle'), tr('شهادة تقدير'))}
+      ${REMOTE ? '' : li(`data-act="go" data-to="transferOut" data-id="${c.id}"`, icon('users'), tr('نقل لشعبة ثانية'))}
+    </div>`, { label: tr('بطاقة الطالب') });
+  s.sheet.classList.add('ndm-sheet');
+  s.sheet.addEventListener('click', (e) => {
+    const q = e.target.closest('[data-qn-quick]');
+    if (q && wk) {
+      const dn = dataOf(c.id);
+      addNote(dn, i, q.dataset.qnQuick, new Date(), { week: w, issue: false });
+      markDirty(c.id); livePatchItems(c.id, w, i);
+      s.close();
+      const row = main().querySelector(`#stu-list [data-stu="${i}"]`);
+      if (row) row.outerHTML = stuRow(c, dn, w, i);
+      toast(tr('حُفظت الملاحظة ✓'));
+      return;
+    }
+    if (e.target.closest('[data-act]')) setTimeout(() => s.close(), 0);
+  });
+}
+/** نافذة الفلتر (03c): خيارات بعددها (المختار بالأصفر) + النطاق + الترتيب */
+function ndmFilterHTML(c, d, w, f, sc) {
+  const ic = { all: icon('users'), missing: mIcon('grid'), low: mIcon('sliders'), full: icon('check'), absent: mIcon('userX'), star: icon('star'), notes: icon('note') };
+  const ms = ['name', 'total'].includes(S.ui.msort) ? S.ui.msort : 'num';
+  return `<div class="ndm-sh-h"><div class="grow"><h2>${icon('filter')} ${esc(tr('اعرض'))}</h2></div></div>
+    <div class="ndm-fgrid">${FILTER_KEYS.map((k) => `<button type="button" class="ndm-fopt f-${k}" data-fk="${k}" aria-pressed="${f === k}">${ic[k]}<span class="grow">${esc(fLabel(k))}</span><em class="num">${ar(filterCount(c, d, w, k))}</em></button>`).join('')}</div>
+    ${STAT_F.includes(f) ? `<div class="ndm-lbl">${esc(tr('النطاق'))}</div><div class="seg fscope ndm-seg" role="group" aria-label="${esc(tr('النطاق'))}"><button type="button" data-fsc="week" aria-pressed="${sc === 'week'}">${esc(T`الأسبوع ${ar(w)}`)}</button><button type="button" data-fsc="all" aria-pressed="${sc === 'all'}">${esc(tr('كل الأسابيع'))}</button></div>` : ''}
+    <div class="ndm-lbl">${esc(tr('الترتيب'))}</div>
+    <div class="seg ndm-seg" role="group" aria-label="${esc(tr('الترتيب'))}">${[['num', tr('بالرقم')], ['name', tr('بالاسم')], ['total', tr('بالمجموع')]].map(([v, l]) => `<button type="button" data-fsort="${v}" aria-pressed="${ms === v}">${esc(l)}</button>`).join('')}</div>`;
+}
+/** اختيار الأسبوع (03d): شبكة الأسابيع (أخضر مكتمل، برتقالي ناقص)، الإضافية، والدرجات النهائية */
+function ndmWeekSheet(p) {
+  const c = cls(p.id); const d = dataOf(c.id); const n = c.names.length;
+  let last = 0;
+  for (let w = 1; w <= ALL_WEEKS; w++) if (weekRemaining(d, w, n) < n) last = w;
+  const cell = (w) => {
+    const done = n && weekComplete(d, w, n); const rem = weekRemaining(d, w, n); const started = rem < n;
+    const st = done ? 'ok' : started ? 'pa' : '';
+    const txt = done ? tr('مكتمل') : started ? T`باقي ${ar(rem)}` : w > last ? tr('لاحقًا') : tr('ما بدأ');
+    return `<button type="button" class="ndm-wcell ${st} ${p.tab === w ? 'cur' : ''}" data-act="tab" data-tab="${w}" aria-pressed="${p.tab === w}" aria-label="${esc(T`الأسبوع ${ar(w)}`)} — ${esc(txt)}"><b class="num">${ar(w)}</b><small class="num">${esc(txt)}</small></button>`;
+  };
+  const range = (a, b) => Array.from({ length: Math.max(0, b - a + 1) }, (_, j) => a + j);
+  const finDone = n && !finalsRemaining(d, n);
+  const s = openSheet(`<div class="ndm-sh-h"><div class="grow"><h2>${icon('calendar')} ${esc(tr('اختر الأسبوع'))}</h2><small>${esc(tr('الأخضر مكتمل · البرتقالي ناقص'))}</small></div></div>
+    <div class="ndm-wgrid">${range(1, WEEKS).map(cell).join('')}</div>
+    ${ALL_WEEKS > WEEKS ? `<div class="ndm-lbl">${esc(tr('أسابيع إضافية'))}</div><div class="ndm-wgrid">${range(WEEKS + 1, ALL_WEEKS).map(cell).join('')}</div>` : ''}
+    <button type="button" class="ndm-finbtn ${finDone ? 'ok' : ''} ${p.tab === 'fin' ? 'cur' : ''}" data-act="tab" data-tab="fin">${icon('file')} <span>${esc(tr('الدرجات النهائية'))} — ${esc(FINS.map((x) => x.short || x.label).join(tr('، ')))}</span></button>`, { label: tr('اختر الأسبوع') });
+  s.sheet.classList.add('ndm-sheet');
+  s.sheet.addEventListener('click', (e) => { if (e.target.closest('[data-act="tab"]')) setTimeout(() => s.close(), 0); });
+}
+const NDM_REASONS = () => [tr('موعد طبي'), tr('ظرف عائلي'), tr('دورة')];
+/** «بغيب بكرة؟» (06a) و«استئذان طارئ» (06b) بالشكل الجديد — نفس الحقول والأزرار (data-sb-*) */
+function ndmSubBody({ urgent, days, st, avail, n, covHTML }) {
+  const hm = nowHM(); const today = st.day === todayK();
+  const rows = avail.map((x, i) => `<label class="list-item sb-row"><input type="checkbox" class="check ndm-ck" data-sb-l="${i}" ${st.picked.has(lessonId(x)) ? 'checked' : ''}><span class="grow"><strong>${esc(x.label)}${urgent && today && x.t <= hm && hm < x.end ? ` <span class="ndm-tag">${esc(tr('الحين'))}</span>` : ''}</strong><small class="num">${esc(lessonPer(x))} · ${ar(ndHM(x.t))}–${ar(ndHM(x.end))}</small></span></label>`).join('');
+  const R = NDM_REASONS();
+  const other = st.other || (st.reason && !R.includes(st.reason));
+  const send = n ? (urgent ? T`أرسل الاستئذان (${countText(n)})` : T`إرسال (${countText(n)})`) : tr('إرسال');
+  return `<div class="ndm-sh-h"><div class="grow"><h2 class="${urgent ? 'urg' : ''}">${icon(urgent ? 'bolt' : 'calendar')} ${esc(urgent ? tr('استئذان طارئ') : tr('بغيب — طلب احتياط'))}</h2><small>${esc(urgent ? tr('حصصك الباقية اليوم — يوصل لزملائك الحين') : tr('يوصل الطلب لزملائك في القسم'))}</small></div></div>
+    ${urgent ? '' : `<div class="seg sd-seg ndm-seg" role="group" aria-label="${esc(tr('اليوم'))}">${days.map((k) => `<button type="button" data-sb-day="${k}" aria-pressed="${k === st.day}">${esc(dayLabel(k))}</button>`).join('')}</div>`}
+    ${covHTML}
+    <div class="ndm-lbl">${esc(tr('الحصص اللي تحتاج احتياط'))}</div>
+    ${rows ? `<div class="list sb-list ndm-sbl">${rows}</div>` : `<p class="hint" data-testid="sb-none">${esc(tr('ما عندك حصص تحتاج احتياط في هذا اليوم.'))}</p>`}
+    <div class="ndm-lbl">${esc(tr('مين يغطيها؟'))}</div>
+    <div class="seg sd-seg ndm-seg" role="group" aria-label="${esc(tr('مين يغطيها؟'))}"><button type="button" data-sb-mode="any" aria-pressed="${!st.to}">${esc(urgent ? tr('أي معلم فاضي الحين') : tr('أي معلم فاضي'))}</button><button type="button" data-sb-mode="pick" aria-pressed="${!!st.to}">${esc(st.to ? T`زميل: ${st.to.name}` : tr('اختار زميل'))}</button></div>
+    <small class="hint ndm-sb-hint">${esc(st.to ? tr('يوصل الطلب لهذا الزميل فقط.') : tr('يشوفه كل معلمي القسم، وأول واحد يقبله ياخذه.'))}</small>
+    <div class="ndm-lbl">${esc(tr('السبب (اختياري)'))}</div>
+    <div class="ndm-chips">${R.map((x) => `<button type="button" class="ndm-chip" data-sb-rc="${esc(x)}" aria-pressed="${st.reason === x}">${esc(x)}</button>`).join('')}<button type="button" class="ndm-chip dash" data-sb-rc="" aria-pressed="${!!other}">${icon('plus')} ${esc(tr('غيره'))}</button></div>
+    ${other ? `<input id="sb-reason" class="input ndm-reason" maxlength="80" data-sb-reason value="${esc(R.includes(st.reason) ? '' : st.reason)}" placeholder="${esc(tr('اكتب السبب'))}" aria-label="${esc(tr('السبب (اختياري)'))}" autocomplete="off">` : ''}
+    ${urgent ? `<div class="ndm-note">${icon('bell')}<span>${esc(tr('رئيس القسم يوصله تنبيه بالاستئذان تلقائيًا.'))}</span></div>` : ''}
+    <button type="button" class="btn ndm-send ${urgent ? 'danger' : 'primary'}" data-sb-act="send" ${n ? '' : 'disabled'}>${icon('send')} ${esc(send)}</button>`;
+}
+/** الإعدادات (08): بطاقة المعلم، الرصد، المظهر واللغة، البيانات، الحساب، أخرى — كل ميزات الإعدادات القديمة باقية */
+function ndmSettings() {
+  const st = S.settings;
+  const seg = (key, opts) => `<div class="seg ndm-seg sm" role="group">${opts.map(([v, l]) => `<button type="button" data-act="set" data-key="${key}" data-v="${v}" aria-pressed="${String(st[key]) === String(v)}">${esc(l)}</button>`).join('')}</div>`;
+  const ico = (h) => `<span class="ndm-ico">${h}</span>`;
+  const btn = (attrs, ic, title, small = '', end = icon('fwd')) => `<button type="button" class="list-item" ${attrs}>${ico(ic)}<span class="grow"><strong>${title}</strong>${small ? `<small>${small}</small>` : ''}</span>${end}</button>`;
+  const sw = (key, ic, label, hint = '') => `<label class="list-item">${ico(ic)}<span class="grow"><strong>${esc(label)}</strong>${hint ? `<small>${esc(hint)}</small>` : ''}</span><input type="checkbox" class="switch" data-setting-bool="${key}" ${st[key] ? 'checked' : ''}></label>`;
+  const line = (ic, title, end) => `<div class="list-item ndm-segrow">${ico(ic)}<span class="grow"><strong>${esc(title)}</strong></span>${end}</div>`;
+  const name = String(st.teacher || (C.session && C.session.u) || '').trim();
+  const nC = S.classes.length;
+  const cc = nC === 1 ? tr('صف واحد') : nC === 2 ? tr('صفّان') : nC ? T`${ar(nC)} صفوف` : '';
+  const unit = C.session && C.dept ? deptName(C.dept) : st.subject ? subjectLabel(st.subject) : '';
+  const head = C.role === 'head' && C.session;
+  const inst = platform.isNative ? tr('مثبّت كتطبيق أندرويد') : platform.isStandalone ? tr('مثبّت على الشاشة الرئيسية') : tr('يعمل داخل المتصفح');
+  const bak = S.meta.lastBackupAt ? T`آخر نسخة ${sinceText(S.meta.lastBackupAt)}` : tr('لم تحفظ نسخة بعد');
+  return `${appbar({ title: tr('الإعدادات'), backBtn: false, save: true })}
+  <div class="wrap stack ndm-set">
+    <div class="card ndm-prof"><span class="ndm-avt" aria-hidden="true">${esc(name.charAt(0) || '·')}</span><span class="grow"><b dir="auto">${esc(name || tr('أهلًا بك'))}</b>${unit || cc ? `<small>${esc([unit, cc].filter(Boolean).join(' · '))}</small>` : ''}${C.session ? `<small class="ndm-sync"><i class="dot s-${C.state}" aria-hidden="true"></i><span data-cloud-state>${esc(tr(CLOUD_TEXT[C.state] || ''))}</span></small>` : ''}</span></div>
+
+    <div class="section-title">${esc(tr('طريقة الرصد'))}</div>
+    <div class="list">
+      ${line(mIcon('grid'), tr('إدخال الدرجة'), seg('inputMode', [['chips', tr('لوحة الأرقام')], ['fields', tr('كتابة الرقم')]]))}
+      ${sw('autoAdvance', icon('refresh'), tr('الانتقال التلقائي'), tr('للخانة التالية بعد كل درجة، ثم الطالب التالي'))}
+      ${sw('haptics', icon('bell'), tr('الاهتزاز الخفيف'))}
+    </div>
+
+    <div class="section-title">${esc(tr('المظهر واللغة'))}</div>
+    <div class="list">
+      ${line(ndIcon('moon'), tr('المظهر'), seg('theme', [['light', tr('فاتح')], ['dark', tr('داكن')], ['auto', tr('تلقائي')]]))}
+      ${REMOTE ? '' : line(mIcon('globe'), tr('اللغة'), `<div class="seg ndm-seg sm" role="group"><button type="button" data-act="set-lang" data-v="ar" aria-pressed="${lang() === 'ar'}">العربية</button><button type="button" data-act="set-lang" data-v="en" aria-pressed="${lang() === 'en'}">English</button></div>`)}
+      ${line(mIcon('text'), tr('حجم الخط'), seg('textScale', [['normal', tr('عادي')], ['large', tr('كبير')]]))}
+    </div>
+
+    <div class="section-title">${esc(tr('البيانات'))}</div>
+    <div class="list">
+      ${btn('data-act="backup"', icon('download'), esc(tr('النسخة الاحتياطية')), esc(bak))}
+      ${btn('data-act="restore"', icon('upload'), esc(tr('استرجاع نسخة')))}
+      ${C.session ? btn('data-act="school-code"', mIcon('key'), esc(tr('رمز المدرسة')), '', S.meta.schoolCode ? `<span class="ndm-ok">${esc(tr('مفعّل'))} ${icon('check')}</span>` : `<span class="ndm-warn">${esc(tr('غير مفعّل'))}</span>`) : ''}
+      ${btn('data-act="nav" data-to="tools"', icon('shield'), esc(tr('الإدارة')), esc(tr('إنشاء الصفوف من ملف، النقل والتسليم، حذف البيانات')))}
+    </div>
+
+    ${CLOUD_ON ? `<div class="section-title">${esc(tr('الحساب والمزامنة'))}</div><div class="list">${C.session
+      ? `${btn('data-act="dept" data-testid="dept-row"', icon('users'), esc(tr('القسم')), C.dept ? esc(deptName(C.dept)) : esc(tr('لم تختره بعد — اختره لتظهر لك شعب قسمك')))}
+        ${btn('data-act="cloud-account"', icon('edit'), esc(tr('تغيير اسم المستخدم أو كلمة السر')), `<span dir="ltr">${esc(C.session.u)}</span>`)}
+        ${C.resetter ? btn('data-act="reset-pass"', icon('lock'), esc(tr('كلمة سر جديدة لمعلم')), esc(tr('أنت مسؤول كلمات السر — لمعلم نسى كلمة سره'))) : ''}
+        ${btn('data-act="cloud-sync"', icon('refresh'), esc(tr('مزامنة الآن')), esc(C.session.eph ? tr('جلسة مؤقتة: لا يُحفظ شيء على هذا الجهاز') : tr('درجاتك على هذا الجهاز + نسخة مشفّرة في حسابك')), '')}
+        ${btn('data-act="cloud-logout"', icon('logout'), esc(tr('خروج من الحساب')), '', '')}`
+      : btn('data-act="cloud-login"', icon('cloud'), esc(tr('تسجيل الدخول')), esc(tr('احفظ درجاتك مشفّرة واستخدمها من الكمبيوتر — بدون ربط ولا QR')))}</div>` : ''}
+
+    <div class="section-title">${esc(tr('أخرى'))}</div>
+    <div class="list">
+      ${head ? btn('data-act="nav" data-to="dept"', icon('shield'), esc(tr('القسم')), esc(tr('متابعة المعلمين والشعب والاحتياط'))) : ''}
+      ${head || REMOTE ? '' : btn('data-act="nav" data-to="live"', icon('monitor'), esc(IOS_WEB ? tr('الكمبيوتر') : tr('العرض')), esc(tr('اعرض الدرجات على الكمبيوتر أو البروجكتر')))}
+      ${btn('data-act="go" data-to="guide"', icon('phone'), esc(tr('إرشادات التثبيت')), `${esc(tr('آيفون وأندرويد'))} · ${esc(inst)}`)}
+      ${btn('data-act="tour"', icon('sparkle'), esc(tr('إعادة الجولة التعريفية')))}
+    </div>
+
+    <div class="section-title">${esc(tr('بياناتي'))}</div>
+    <div class="card stack">
+      <div class="field"><label for="s-teacher">${esc(tr('اسم المعلم'))}</label><input id="s-teacher" class="input" data-setting="teacher" value="${esc(st.teacher)}" placeholder="${esc(tr('اكتب اسمك'))}" autocomplete="name"></div>
+      <div class="field"><label for="s-subject">${esc(tr('المادة (المجال الدراسي)'))}</label><input id="s-subject" class="input" data-setting="subject" value="${esc(subjectLabel(st.subject))}" placeholder="${esc(tr('مثل: الحاسوب'))}"></div>
+      <div class="field"><label for="s-year">${esc(tr('العام الدراسي'))}</label><input id="s-year" class="input" data-setting="year" value="${esc(st.year)}" placeholder="${esc(tr('مثل: 2026 / 2027'))}"></div>
+      <p class="hint">${esc(tr('تظهر في رأس الكشوف والتقارير وبطاقة الطالب.'))}</p>
+    </div>
+
+    ${REMOTE ? '' : `<div class="section-title">${esc(tr('التحديثات'))}</div><div class="card stack" data-testid="update-card">${updateCardHTML()}</div>`}
+
+    ${REMOTE ? '' : T`<details class="card advanced">
+      <summary>${icon('gear')} خيارات متقدمة (للفني فقط)</summary>
+      <p class="hint">لا يحتاجها المعلم عادةً: رابط صفحة العرض مضبوط مسبقًا، والاتصال يعمل بدون خادم TURN في أغلب الشبكات.</p>
+      <div class="field"><label for="s-view">رابط صفحة العرض</label><input id="s-view" class="input" dir="ltr" data-setting="viewUrl" value="${esc(st.viewUrl)}" placeholder="${esc(defaultViewUrl() || 'https://…/view.html')}"></div>
+      <div class="field"><label for="s-turn">خادم TURN</label><input id="s-turn" class="input" dir="ltr" data-setting="turnUrl" value="${esc(st.turnUrl)}" placeholder="turn:example.com:3478"></div>
+      <div class="meta-grid" style="grid-template-columns:1fr 1fr">
+        <div class="field"><label for="s-tu">اسم المستخدم</label><input id="s-tu" class="input" dir="ltr" data-setting="turnUser" value="${esc(st.turnUser)}" autocomplete="off"></div>
+        <div class="field"><label for="s-tp">كلمة المرور</label><input id="s-tp" class="input" dir="ltr" type="password" data-setting="turnPass" value="${esc(st.turnPass)}" autocomplete="off"></div>
+      </div>
+    </details>`}
+    <p class="hint" style="text-align:center;margin:16px 0">${icon('shield')} ${REMOTE ? tr('وضع الإدارة: البيانات محفوظة في جوالك، ولا شيء يُحفظ على هذا الكمبيوتر.') : (C.session ? tr('درجاتك على هذا الجهاز، ونسخة مشفّرة بكلمة سرك في حسابك.') : tr('لا حسابات: كل الدرجات على هذا الجهاز فقط.'))}</p>
+  </div>`;
+}
+
 // ----- نوافذ شاشة الرصد (الجوال) -----
 function showWeekPicker(p) {
+  if (ND_M) { ndmWeekSheet(p); return; }
   const c = cls(p.id); const d = dataOf(c.id); const n = c.names.length;
   const cell = (w) => {
     const done = weekComplete(d, w, n);
@@ -5862,15 +6470,15 @@ function showWeekTools(p) {
   const c = cls(p.id); const d = dataOf(c.id);
   if (p.tab === 'fin') return;
   const meta = getWeekMeta(d, p.tab);
-  const s = openSheet(T`<h2>أدوات الأسبوع ${ar(p.tab)}</h2>
+  const s = openSheet(T`<h2>خيارات الأسبوع ${ar(p.tab)}</h2>
     <div class="stack">
       <div class="field"><label for="wdate">التاريخ</label><div class="row"><input id="wdate" class="input grow" data-meta="date" value="${esc(meta.date)}" placeholder="مثال: 12/10" autocomplete="off"><button type="button" class="btn" data-act="today">${icon('calendar')} اليوم</button></div></div>
       <div class="field"><label for="wlesson">عنوان الدرس</label><input id="wlesson" class="input" data-meta="lesson" value="${esc(meta.lesson)}" placeholder="اكتب عنوان الدرس" autocomplete="off"></div>
       <div class="field"><span class="label">تعبئة سريعة (الخانات الفارغة فقط)</span>
-        <div class="fill-grid">${CRIT.map((cr, k) => `<button type="button" class="btn soft" data-act="fill" data-k="${k}">${esc(cr.label)} ${ar(CONFIG.itemMax)}</button>`).join('')}
+        <div class="fill-grid" style="--n:${CRIT.length}">${CRIT.map((cr, k) => `<button type="button" class="btn soft" data-act="fill" data-k="${k}">${esc(cr.label)} ${ar(CONFIG.itemMax)}</button>`).join('')}
         <button type="button" class="btn success" data-act="fill" data-k="all">${icon('check')} الكل ${ar(CONFIG.itemMax)}</button></div></div>
     </div>
-    <div class="actions"><button type="button" class="btn primary" data-x autofocus>تم</button></div>`, { label: tr('أدوات الأسبوع'), onClose: () => {
+    <div class="actions"><button type="button" class="btn primary" data-x autofocus>تم</button></div>`, { label: tr('خيارات الأسبوع'), onClose: () => {
     // نحفظ قيم الحقول عند الإغلاق أيضًا (لو أُغلقت النافذة قبل وصول حدث الكتابة)
     let changed = false;
     const dn = dataOf(c.id); // بيانات الصف الحالية (لا نسخة قديمة التُقطت عند فتح النافذة)
@@ -5888,9 +6496,10 @@ function showClassMenu(p) {
   const item = (act, ic, t, sub, extra = '') => `<button type="button" class="list-item" data-act="${act}" data-id="${c.id}" ${extra}>${icon(ic)}<span class="grow"><strong>${t}</strong><small>${sub}</small></span></button>`;
   const s = openSheet(T`<h2>${esc(c.label)}</h2>
     <div class="list">
+      ${ND_M && typeof p.tab === 'number' ? item('week-tools', 'calendar', T`خيارات الأسبوع ${ar(p.tab)}`, tr('التاريخ وعنوان الدرس، وتعبئة بند واحد')) : ''}
       ${item('add-student', 'plus', tr('إضافة طالب جديد'), tr('طالب جاء من مدرسة ثانية — ينضاف حسب الترتيب الأبجدي'))}
       ${item('edit-class', 'users', tr('الطلاب'), tr('إضافة، تعديل الأسماء، حذف، ترتيب'))}
-      ${item('export-xlsx', 'sheet', tr('تصدير Excel'), tr('كشف المتابعة الرسمي للطباعة'))}
+      ${item('export-xlsx', 'sheet', tr('تصدير Excel'), tr('كشف متابعة غير نهائي — في أي وقت'))}
       ${item('go-live', 'monitor', tr('عرض على الكمبيوتر'), tr('اعرض الدرجات على البروجكتر'))}
       ${C.share && secKey(c) ? item('move-class', 'send', tr('نقل الصف لمعلم آخر'), tr('يصله فورًا بكل طلابه ودرجاته — بلا ملفات')) : item('handover', 'send', tr('تسليم الصف لمعلم آخر'), tr('كل الطلاب مع الدرجات والغياب والملاحظات'))}
       ${item('go', 'move', tr('نقل طلاب'), tr('طالب أو أكثر لمعلم آخر أو لصف آخر'), 'data-to="transferOut"')}
@@ -5900,6 +6509,7 @@ function showClassMenu(p) {
       ${item('delete-class-id', 'trash', tr('حذف الصف'), tr('مع كل درجاته — تقدر تتراجع بعدها'))}
     </div>
     <div class="actions"><button type="button" class="btn" data-x>إغلاق</button></div>`, { label: tr('خيارات الصف') });
+  if (ND_M) s.sheet.classList.add('ndm-sheet');
   s.sheet.addEventListener('click', (e) => { if (e.target.closest('[data-act]') || e.target.closest('[data-x]')) setTimeout(() => s.close(), 0); });
 }
 
@@ -6338,9 +6948,7 @@ function onScoreInput(t, p) {
     markDirty(c.id); livePatchFin(c.id, i);
     const el = main().querySelector(`[data-stu="${i}"]`);
     refreshStudent(c, 'fin', i);
-    if (el) {
-      const p1 = el.querySelector('[data-p1]'); if (p1) p1.textContent = fmt(periodScore(d, i, 1));
-    }
+    paintConv(el, d, i);
     if (!wasDone && finDone(d, i)) hideIfMissingOnly(i, () => finDone(dataOf(c.id), i));
   } else {
     const { wasDone, nowDone } = changeItem(c, p.tab, i, k, res.value);

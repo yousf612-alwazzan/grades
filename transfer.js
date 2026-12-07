@@ -1,7 +1,7 @@
 // نقل الطلاب بين المعلمين (ملف نقل) أو بين صفين على نفس الجهاز. منطق صافٍ بلا DOM.
 import {
-  ALL_WEEKS, ITEMS, ITEM_MAX, FIN_MAX, MAX_STUDENTS,
-  getItems, getFin, getWeekMeta, emptyClassData, cleanName, nameKey, remapData, isAbsent, getNotes, noteShape, isStar,
+  ALL_WEEKS, ITEM_MAX, FIN_MAX, MAX_STUDENTS,
+  getItems, getSlots, slotsFromRaw, absentSlots, itemsFromSlots, getFin, getWeekMeta, emptyClassData, cleanName, nameKey, remapData, isAbsent, getNotes, noteShape, isStar,
 } from './grades-core.js';
 import { sanitizeScore, sanitizeNotes } from './store.js';
 import { T, tr } from './i18n.js';
@@ -18,8 +18,8 @@ export function buildTransfer({ classLabel, names, data, idxs, settings }) {
   const students = list.filter(i => i >= 0 && i < names.length).map(i => {
     const weeks = {};
     for (let w = 1; w <= ALL_WEEKS; w++) {
-      const items = getItems(data, w, i);
-      if (items.some(v => v !== null)) weeks[w] = items;
+      // مصفوفة التخزين كاملة [b, t, a, p] (الأدوات null) — نفس شكل الملفات القديمة فلا تختلط البنود
+      if (getItems(data, w, i).some(v => v !== null)) weeks[w] = getSlots(data, w, i);
     }
     const abs = [];
     for (let w = 1; w <= ALL_WEEKS; w++) if (isAbsent(data, w, i)) abs.push(w);
@@ -80,7 +80,7 @@ export function parseTransfer(textOrObj) {
       for (const [wk, arr] of Object.entries(s.weeks || {})) {
         const n = Number(wk);
         if (!Number.isInteger(n) || n < 1 || n > ALL_WEEKS || !Array.isArray(arr)) continue;
-        weeks[n] = Array.from({ length: ITEMS }, (_, i) => sanitizeScore(arr[i], ITEM_MAX));
+        weeks[n] = slotsFromRaw(arr, (v) => sanitizeScore(v, ITEM_MAX)); // ملف قديم: درجة «الأدوات» تُهمل
       }
       const fin = FIN_MAX.map((m, i) => sanitizeScore(Array.isArray(s.fin) ? s.fin[i] : null, m));
       const abs = [...new Set((Array.isArray(s.abs) ? s.abs : []).map(Number))]
@@ -126,17 +126,17 @@ function appendStudents({ names, data }, transfer, pickIdxs, max) {
     const idx = outNames.length;
     outNames.push(name);
     for (const [wk, items] of Object.entries(st.weeks || {})) {
-      if (!items.some(v => v !== null)) continue;
+      if (!itemsFromSlots(items).some(v => v !== null)) continue;
       const w = (outData.weeks[wk] ||= { date: '', lesson: '', s: {} });
       w.s ||= {};
-      w.s[idx] = items.slice(0, ITEMS);
+      w.s[idx] = slotsFromRaw(items);
     }
     if (st.fin && st.fin.some(v => v !== null)) outData.fin[idx] = st.fin.slice(0, FIN_MAX.length);
     for (const wk of st.abs || []) {
       const w = (outData.weeks[wk] ||= { date: '', lesson: '', s: {} });
       w.s ||= {};
       (w.abs ||= {})[idx] = true;
-      w.s[idx] = Array(ITEMS).fill(0); // الغائب درجاته أصفار
+      w.s[idx] = absentSlots(); // الغائب بنوده أصفار (ولا يُحسب عليه الأسبوع)
     }
     for (const wk of st.star || []) {
       const w = (outData.weeks[wk] ||= { date: '', lesson: '', s: {} });

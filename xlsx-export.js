@@ -2,11 +2,12 @@
 // يُكتب الملف يدويًا (SpreadsheetML) ويُضغط بـ JSZip (window.JSZip المضمّن في vendor).
 // يعمل أيضًا في Node للاختبار إذا ضُبط globalThis.JSZip.
 //
-// الأوراق:
-//  1) «المتابعة»     : إدخال/عرض الدرجات للأسابيع ١–١٠ × ٤ بنود (قيم).
-//  2) «طباعة ١–٥»    : جاهزة للطباعة، معادلات تشير إلى «المتابعة» + مجموع كل أسبوع + الفترة الأولى.
-//  3) «طباعة ٦–١٠»   : نفسها للأسابيع ٦–١٠ + الفترة الثانية.
-//  4) «رصد النهائي»  : الفترتان + التقويم البنائي + المشروعان + الاختبار العملي + المجموع.
+// الأوراق (الأسابيع المحسوبة cw = ١٠ على الأقل، وأكثر إذا رُصد بعد العاشر — countedWeeks):
+//  1) «المتابعة»     : درجات الأسابيع ١–cw × ٣ بنود (من ٥) — قيم. الغائب «غ» في بنود ذلك الأسبوع.
+//  2) «طباعة 1–5»    : جاهزة للطباعة، معادلات تشير إلى «المتابعة» + مجموع كل أسبوع (من ١٥).
+//  3) «طباعة 6–cw»   : نفسها لباقي الأسابيع.
+//  4) «رصد 40 + 60»  : السلوك ٥، المشاركة ١٠، التطبيق ٢٥ (متوسط البند × الوزن ÷ ٥، الغياب لا يُحسب)، البنائي ٤٠،
+//                      المشروعان والاختبار العملي ومجموعها ٦٠، والمجموع ١٠٠.
 //  5) «الحضور والغياب»: لكل أسبوع ✓ حاضر / «غ» غائب / فارغ (لم يُرصد) + عدد أسابيع الغياب.
 // كل معادلة تحمل قيمة محسوبة مسبقًا (<v>) لتظهر الأرقام في المعاينات التي لا تعيد الحساب.
 //
@@ -14,7 +15,9 @@
 
 import CONFIG from './config.js';
 import {
-  getItems, getFin, getWeekMeta, weekTotal, periodScore, formative, finalTotal, toArabicDigits, attendanceStatus,
+  getItems, getFin, getWeekMeta, weekTotal, toArabicDigits, attendanceStatus, isAbsent, countedWeeks, studentSummary,
+  convertedCriteria, round2,
+  WEEKS, WEEK_MAX, FORMATIVE_MAX, TOTAL_MAX, WEIGHTS, REPORT_ORDER, ITEM_MAX,
 } from './grades-core.js';
 
 const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -23,23 +26,39 @@ const MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 export const FIRST_ROW = 8;                 // أول صف للطلاب
 const HEAD_ROWS = 7;                        // الصفوف المكررة عند الطباعة
-const WEEKS = CONFIG.weeks;
 const HALF = Math.ceil(WEEKS / 2);
-const NCRIT = CONFIG.criteria.length;
-const WEEK_MAX = NCRIT * CONFIG.itemMax;   // ٢٠
-const PERIOD_MAX = WEEK_MAX;               // الفترة تُحسب من ٢٠
+const NCRIT = CONFIG.criteria.length;       // ٣
+const FINALS_MAX = CONFIG.finals.reduce((s, f) => s + f.max, 0); // ٦٠
 const ROWS = CONFIG.maxStudents;
 const LAST_ROW = FIRST_ROW + ROWS - 1;
 
-export const SHEET_NAMES = [
-  'المتابعة',
-  `طباعة ${toArabicDigits(1)}–${toArabicDigits(HALF)}`,
-  `طباعة ${toArabicDigits(HALF + 1)}–${toArabicDigits(WEEKS)}`,
-  'رصد النهائي',
-  'الحضور والغياب',
-];
+/** أسماء الأوراق حسب عدد الأسابيع المحسوبة */
+export function sheetNames(cw = WEEKS) {
+  return [
+    'المتابعة',
+    `طباعة ${toArabicDigits(1)}–${toArabicDigits(HALF)}`,
+    `طباعة ${toArabicDigits(HALF + 1)}–${toArabicDigits(cw)}`,
+    'رصد 40 + 60',
+    'الحضور والغياب',
+  ];
+}
+export const SHEET_NAMES = sheetNames(WEEKS);
+let NAMES = SHEET_NAMES; // أسماء أوراق الملف الجاري بناؤه
+// نسخة «متابعة» (draft): تُصدَّر في أي وقت بلا قيد الإكمال — الناقص فارغ والمجاميع على المرصود حتى الآن
+export const DRAFT_MARK = 'كشف متابعة — غير نهائي';
+let DRAFT = false;
+const sumOf = (xs) => { const v = xs.filter(isNum); return v.length ? round2(v.reduce((a, b) => a + b, 0)) : null; };
+/** المرصود حتى الآن لطالب (للمتابعة): البنود المحوّلة جزئيًا، البنائي ومجموع المشاريع والمجموع من الموجود */
+function partialSummary(data, i) {
+  const conv = convertedCriteria(data, i, { partial: true });
+  const fin = getFin(data, i);
+  const formative = sumOf(conv); const finSum = sumOf(fin);
+  return { conv, formative, fin, finSum, total: sumOf([formative, finSum]) };
+}
 export const MARK_PRESENT = '✓';
 export const MARK_ABSENT = 'غ';
+// عمود بند k للأسبوع w في «المتابعة»
+export const mainCol = (w, k) => 3 + (w - 1) * NCRIT + k;
 
 // أنماط الخلايا (فهارس cellXfs في styles.xml)
 const S = { title: 1, head: 2, headRot: 3, num: 4, name: 5, total: 6, headSmall: 7, infoLabel: 8, infoValue: 9, note: 10 };
@@ -151,6 +170,7 @@ function infoLayout(ncols) {
 const INFO_LABELS = [['الصف', 'المجال الدراسي'], ['المعلم', 'العام الدراسي']];
 
 function writeHeader(sh, title, values, srcRefs /* null | [[ref,ref],[ref,ref]] in المتابعة */) {
+  if (DRAFT) title = `${DRAFT_MARK}: ${title}`;
   sh.str(1, 1, title, S.title); sh.merge(1, 1, sh.ncols, 1, S.title);
   sh.heights[1] = 30;
   const L = infoLayout(sh.ncols);
@@ -160,7 +180,7 @@ function writeHeader(sh, title, values, srcRefs /* null | [[ref,ref],[ref,ref]] 
     sh.str(L.lab2[0], r, INFO_LABELS[i][1], S.infoLabel); sh.merge(L.lab2[0], r, L.lab2[1], r, S.infoLabel);
     [[L.val1, values[i][0]], [L.val2, values[i][1]]].forEach(([span, v], j) => {
       if (srcRefs) {
-        const src = `${qs(SHEET_NAMES[0])}!${srcRefs[i][j]}`;
+        const src = `${qs(NAMES[0])}!${srcRefs[i][j]}`;
         sh.formula(span[0], r, `IF(${src}="","",${src})`, v, S.infoValue);
       } else if (v) sh.str(span[0], r, v, S.infoValue);
       sh.merge(span[0], r, span[1], r, S.infoValue);
@@ -190,60 +210,60 @@ function signatures(sh) {
 }
 
 // ───────────── بناء الأوراق ─────────────
-function buildMain({ classLabel, names, data, info, n }) {
-  const ncols = 2 + WEEKS * NCRIT;
-  const sh = new Sheet(SHEET_NAMES[0], ncols);
+function buildMain({ names, data, info, n, cw }) {
+  const ncols = 2 + cw * NCRIT;
+  const sh = new Sheet(NAMES[0], ncols);
   const L = writeHeader(sh, 'كشف المتابعة الأسبوعية للطلاب', info, null);
   sh.str(1, 4, 'م', S.head); sh.merge(1, 4, 1, 7, S.head);
   sh.str(2, 4, 'الأسبوع', S.head); sh.str(2, 5, 'التاريخ', S.headSmall);
   sh.str(2, 6, 'عنوان الدرس', S.headSmall); sh.str(2, 7, 'اسم الطالب', S.head);
-  for (let w = 1; w <= WEEKS; w++) {
-    const c0 = 3 + (w - 1) * NCRIT, c1 = c0 + NCRIT - 1;
+  for (let w = 1; w <= cw; w++) {
+    const c0 = mainCol(w, 0), c1 = c0 + NCRIT - 1;
     const meta = getWeekMeta(data, w);
     sh.str(c0, 4, `الأسبوع ${toArabicDigits(w)}`, S.head); sh.merge(c0, 4, c1, 4, S.head);
     if (meta.date) sh.str(c0, 5, meta.date, S.headSmall); sh.merge(c0, 5, c1, 5, S.headSmall);
     if (meta.lesson) sh.str(c0, 6, meta.lesson, S.headSmall); sh.merge(c0, 6, c1, 6, S.headSmall);
-    CONFIG.criteria.forEach((cr, k) => sh.str(c0 + k, 7, cr.label, S.headRot));
+    CONFIG.criteria.forEach((cr, k) => sh.str(c0 + k, 7, `${cr.label} (من ${toArabicDigits(ITEM_MAX)})`, S.headRot));
   }
   studentCols(sh, names, n);
   for (let i = 0; i < ROWS; i++) {
     const r = FIRST_ROW + i;
     if (i < n) sh.str(2, r, names[i] ?? '', S.name); else sh.blank(2, r, S.name);
-    for (let w = 1; w <= WEEKS; w++) {
+    for (let w = 1; w <= cw; w++) {
+      // الغائب: «غ» في بنوده — لا يدخل في متوسطه (AVERAGE يتجاهل النص)
+      if (i < n && isAbsent(data, w, i)) { for (let k = 0; k < NCRIT; k++) sh.str(mainCol(w, k), r, MARK_ABSENT, S.num); continue; }
       const vals = i < n ? getItems(data, w, i) : [];
-      for (let k = 0; k < NCRIT; k++) sh.num(3 + (w - 1) * NCRIT + k, r, vals[k] ?? null, S.num);
+      for (let k = 0; k < NCRIT; k++) sh.num(mainCol(w, k), r, vals[k] ?? null, S.num);
     }
   }
-  sh.heights[4] = 20; sh.heights[5] = 18; sh.heights[6] = 34; sh.heights[7] = 62;
+  sh.heights[4] = 20; sh.heights[5] = 18; sh.heights[6] = 34; sh.heights[7] = 70;
   sh.cols = [[1, 1, 4.5], [2, 2, 30], [3, ncols, 5.2]];
   sh.freeze = [2, HEAD_ROWS];
   sh.printCols = true;
   return { sh, infoRefs: [[ref(L.val1[0], 2), ref(L.val2[0], 2)], [ref(L.val1[0], 3), ref(L.val2[0], 3)]] };
 }
 
-// خريطة أعمدة ورقة الطباعة لفترة: لكل أسبوع ٤ بنود + المجموع، ثم الفترة
-function printLayout(period) {
-  const w0 = period === 1 ? 1 : HALF + 1, w1 = period === 1 ? HALF : WEEKS;
+// خريطة أعمدة ورقة الطباعة: لكل أسبوع ٣ بنود + المجموع
+function printLayout(period, cw = WEEKS) {
+  const w0 = period === 1 ? 1 : HALF + 1, w1 = period === 1 ? HALF : cw;
   const weeks = [];
   let c = 3;
   for (let w = w0; w <= w1; w++) { weeks.push({ w, c0: c, totalCol: c + NCRIT }); c += NCRIT + 1; }
-  return { weeks, periodCol: c, ncols: c };
+  return { weeks, ncols: c - 1 };
 }
-export const PERIOD_COLS = { 1: colName(printLayout(1).periodCol), 2: colName(printLayout(2).periodCol) };
 
-function buildPrint({ period, names, data, info, infoRefs, n }) {
-  const lay = printLayout(period);
-  const sh = new Sheet(SHEET_NAMES[period], lay.ncols);
-  const main = qs(SHEET_NAMES[0]);
+function buildPrint({ period, names, data, info, infoRefs, n, cw }) {
+  const lay = printLayout(period, cw);
+  const sh = new Sheet(NAMES[period], lay.ncols);
+  const main = qs(NAMES[0]);
   const a = toArabicDigits(lay.weeks[0].w), b = toArabicDigits(lay.weeks[lay.weeks.length - 1].w);
-  const pLabel = period === 1 ? 'الفترة الأولى' : 'الفترة الثانية';
-  writeHeader(sh, `كشف المتابعة الأسبوعية — ${pLabel} (الأسابيع ${a}–${b})`, info, infoRefs);
+  writeHeader(sh, `كشف المتابعة الأسبوعية (الأسابيع ${a}–${b})`, info, infoRefs);
   sh.str(1, 4, 'م', S.head); sh.merge(1, 4, 1, 7, S.head);
   sh.str(2, 4, 'الأسبوع', S.head); sh.str(2, 5, 'التاريخ', S.headSmall);
   sh.str(2, 6, 'عنوان الدرس', S.headSmall); sh.str(2, 7, 'اسم الطالب', S.head);
   for (const { w, c0, totalCol } of lay.weeks) {
     const meta = getWeekMeta(data, w);
-    const mc = 3 + (w - 1) * NCRIT; // عمود الأسبوع في «المتابعة»
+    const mc = mainCol(w, 0); // عمود الأسبوع في «المتابعة»
     sh.str(c0, 4, `الأسبوع ${toArabicDigits(w)}`, S.head); sh.merge(c0, 4, totalCol, 4, S.head);
     for (const [r, v] of [[5, meta.date], [6, meta.lesson]]) {
       const src = `${main}!${ref(mc, r)}`;
@@ -253,104 +273,104 @@ function buildPrint({ period, names, data, info, infoRefs, n }) {
     CONFIG.criteria.forEach((cr, k) => sh.str(c0 + k, 7, cr.label, S.headRot));
     sh.str(totalCol, 7, `المجموع (من ${toArabicDigits(WEEK_MAX)})`, S.headRot);
   }
-  sh.str(lay.periodCol, 4, `${pLabel} (من ${toArabicDigits(PERIOD_MAX)})`, S.head);
-  sh.merge(lay.periodCol, 4, lay.periodCol, 7, S.head);
   studentCols(sh, names, n);
   for (let i = 0; i < ROWS; i++) {
     const r = FIRST_ROW + i;
     const nameSrc = `${main}!B${r}`;
     sh.formula(2, r, `IF(${nameSrc}="","",${nameSrc})`, i < n ? clean(names[i] ?? '') : '', S.name);
-    const ranges = [];
     for (const { w, c0, totalCol } of lay.weeks) {
+      const absent = i < n && isAbsent(data, w, i);
       const vals = i < n ? getItems(data, w, i) : [];
-      const mc = 3 + (w - 1) * NCRIT;
       for (let k = 0; k < NCRIT; k++) {
-        const src = `${main}!${ref(mc + k, r)}`;
-        const v = vals[k];
-        sh.formula(c0 + k, r, `IF(${src}="","",${src})`, isNum(v) ? v : '', S.num);
+        const src = `${main}!${ref(mainCol(w, k), r)}`;
+        const v = absent ? MARK_ABSENT : vals[k];
+        sh.formula(c0 + k, r, `IF(${src}="","",${src})`, isNum(v) || v === MARK_ABSENT ? v : '', S.num);
       }
       const rg = `${ref(c0, r)}:${ref(c0 + NCRIT - 1, r)}`;
-      ranges.push(rg);
-      const t = i < n ? weekTotal(data, w, i) : null;
-      sh.formula(totalCol, r, `IF(COUNT(${rg})=${NCRIT},SUM(${rg}),"")`, isNum(t) ? t : '', S.total);
+      const t = i < n && !absent ? (DRAFT ? sumOf(vals) : weekTotal(data, w, i)) : null;
+      sh.formula(totalCol, r, `IF(COUNTIF(${rg},"${MARK_ABSENT}")>0,"${MARK_ABSENT}",IF(COUNT(${rg})${DRAFT ? '=0,"",SUM(' + rg + ')' : `=${NCRIT},SUM(${rg}),""`}))`,
+        absent ? MARK_ABSENT : isNum(t) ? t : '', S.total);
     }
-    const all = ranges.join(',');
-    const p = i < n ? periodScore(data, i, period) : null;
-    sh.formula(lay.periodCol, r, `IF(COUNT(${all})=${NCRIT * lay.weeks.length},SUM(${all})/${lay.weeks.length},"")`,
-      isNum(p) ? p : '', S.total);
   }
   signatures(sh);
   sh.heights[4] = 20; sh.heights[5] = 18; sh.heights[6] = 34; sh.heights[7] = 70;
   const cols = [[1, 1, 4.5], [2, 2, 28]];
   for (const { c0, totalCol } of lay.weeks) { cols.push([c0, c0 + NCRIT - 1, 4.6]); cols.push([totalCol, totalCol, 6]); }
-  cols.push([lay.periodCol, lay.periodCol, 9]);
   sh.cols = cols;
   sh.freeze = [2, HEAD_ROWS];
   return sh;
 }
 
-function buildFinal({ names, data, info, infoRefs, n }) {
-  const nF = CONFIG.finals.length;
-  const ncols = 2 + 3 + nF + 1; // م، الاسم، ف١، ف٢، البنائي، المشاريع…، المجموع
-  const sh = new Sheet(SHEET_NAMES[3], ncols);
-  writeHeader(sh, 'رصد الدرجات النهائية', info, infoRefs);
-  const formMax = PERIOD_MAX * 2;
-  const total = formMax + CONFIG.finals.reduce((s, f) => s + f.max, 0);
+// أعمدة «رصد 40 + 60»: م، الاسم، البنود المحوّلة (السلوك، المشاركة، التطبيق)، البنائي، المشاريع والعملي، مجموعها، المجموع
+export const FINAL_COLS = (() => {
+  const crit = REPORT_ORDER.map((_, j) => 3 + j);
+  const form = 3 + REPORT_ORDER.length;
+  const fins = CONFIG.finals.map((_, k) => form + 1 + k);
+  const finSum = form + 1 + CONFIG.finals.length;
+  return { crit, form, fins, finSum, total: finSum + 1 };
+})();
+
+function buildFinal({ names, data, info, infoRefs, n, cw }) {
+  const C = FINAL_COLS;
+  const ncols = C.total;
+  const sh = new Sheet(NAMES[3], ncols);
+  writeHeader(sh, 'رصد الدرجات (التقويم البنائي 40 + المشاريع والاختبار العملي 60)', info, infoRefs);
   const heads = [
     'م', 'اسم الطالب',
-    `الفترة الأولى (من ${toArabicDigits(PERIOD_MAX)})`, `الفترة الثانية (من ${toArabicDigits(PERIOD_MAX)})`,
-    `التقويم البنائي (من ${toArabicDigits(formMax)})`,
+    ...REPORT_ORDER.map((k) => `${CONFIG.criteria[k].label} (من ${toArabicDigits(WEIGHTS[k])})`),
+    `التقويم البنائي (من ${toArabicDigits(FORMATIVE_MAX)})`,
     ...CONFIG.finals.map((f) => `${f.label} (من ${toArabicDigits(f.max)})`),
-    `المجموع (من ${toArabicDigits(total)})`,
+    `مجموع المشاريع والعملي (من ${toArabicDigits(FINALS_MAX)})`,
+    `المجموع (من ${toArabicDigits(TOTAL_MAX)})`,
   ];
   heads.forEach((h, k) => { sh.str(k + 1, 4, h, S.head); sh.merge(k + 1, 4, k + 1, 7, S.head); });
   studentCols(sh, names, n);
-  const p1s = qs(SHEET_NAMES[1]), p2s = qs(SHEET_NAMES[2]);
-  const totCol = ncols;
+  const main = qs(NAMES[0]);
   for (let i = 0; i < ROWS; i++) {
     const r = FIRST_ROW + i;
-    const nameSrc = `${qs(SHEET_NAMES[0])}!B${r}`;
+    const nameSrc = `${main}!B${r}`;
     sh.formula(2, r, `IF(${nameSrc}="","",${nameSrc})`, i < n ? clean(names[i] ?? '') : '', S.name);
-    const p1 = i < n ? periodScore(data, i, 1) : null, p2 = i < n ? periodScore(data, i, 2) : null;
-    const s1 = `${p1s}!${PERIOD_COLS[1]}${r}`, s2 = `${p2s}!${PERIOD_COLS[2]}${r}`;
-    sh.formula(3, r, `IF(ISNUMBER(${s1}),${s1},"")`, isNum(p1) ? p1 : '', S.num);
-    sh.formula(4, r, `IF(ISNUMBER(${s2}),${s2},"")`, isNum(p2) ? p2 : '', S.num);
-    const fm = i < n ? formative(data, i) : null;
-    sh.formula(5, r, `IF(AND(ISNUMBER(C${r}),ISNUMBER(D${r})),C${r}+D${r},"")`, isNum(fm) ? fm : '', S.total);
+    const s = i < n ? (DRAFT ? partialSummary(data, i) : studentSummary(data, i)) : null;
+    REPORT_ORDER.forEach((k, j) => {
+      // متوسط البند على الأسابيع المحسوبة («غ» الغياب نص لا يدخل في المتوسط) × الوزن ÷ ٥
+      const refs = Array.from({ length: cw }, (_, x) => `${main}!${ref(mainCol(x + 1, k), r)}`).join(',');
+      sh.formula(C.crit[j], r, `IF(COUNT(${refs})=0,"",ROUND(AVERAGE(${refs})*${WEIGHTS[k]}/${ITEM_MAX},2))`,
+        s && isNum(s.conv[k]) ? s.conv[k] : '', S.num);
+    });
+    const critRefs = C.crit.map((c) => `${colName(c)}${r}`);
+    sh.formula(C.form, r, DRAFT ? `IF(COUNT(${critRefs.join(',')})=0,"",ROUND(SUM(${critRefs.join(',')}),2))`
+      : `IF(AND(${critRefs.map((x) => `ISNUMBER(${x})`).join(',')}),ROUND(${critRefs.join('+')},2),"")`,
+      s && isNum(s.formative) ? s.formative : '', S.total);
     const fin = i < n ? getFin(data, i) : [];
-    for (let k = 0; k < nF; k++) sh.num(6 + k, r, fin[k] ?? null, S.num);
-    const parts = [];
-    for (let c = 5; c < totCol; c++) parts.push(`${colName(c)}${r}`);
-    const ft = i < n ? finalTotal(data, i) : null;
-    sh.formula(totCol, r, `IF(AND(${parts.map((p) => `ISNUMBER(${p})`).join(',')}),${parts.join('+')},"")`,
-      isNum(ft) ? ft : '', S.total);
+    C.fins.forEach((c, k) => sh.num(c, r, fin[k] ?? null, S.num));
+    const finRefs = C.fins.map((c) => `${colName(c)}${r}`);
+    sh.formula(C.finSum, r, DRAFT ? `IF(COUNT(${finRefs.join(',')})=0,"",SUM(${finRefs.join(',')}))`
+      : `IF(AND(${finRefs.map((x) => `ISNUMBER(${x})`).join(',')}),${finRefs.join('+')},"")`,
+      s && isNum(s.finSum) ? s.finSum : '', S.total);
+    const fo = `${colName(C.form)}${r}`, fs = `${colName(C.finSum)}${r}`;
+    sh.formula(C.total, r, DRAFT ? `IF(COUNT(${fo},${fs})=0,"",ROUND(SUM(${fo},${fs}),2))` : `IF(AND(ISNUMBER(${fo}),ISNUMBER(${fs})),ROUND(${fo}+${fs},2),"")`,
+      s && isNum(s.total) ? s.total : '', S.total);
   }
   signatures(sh);
   sh.heights[4] = 20; sh.heights[5] = 20; sh.heights[6] = 20; sh.heights[7] = 20;
-  sh.cols = [[1, 1, 4.5], [2, 2, 32], [3, ncols, 12]];
+  sh.cols = [[1, 1, 4.5], [2, 2, 32], [3, ncols, 11]];
   sh.freeze = [2, HEAD_ROWS];
   return sh;
 }
 
-function buildAttendance({ names, data, info, infoRefs, n }) {
-  // الأسابيع ١–١٠ دائمًا، والإضافية (١١–١٥) حتى آخر أسبوع إضافي رُصد فيه حضور أو غياب
-  let AW = WEEKS;
-  for (let w = WEEKS + 1; w <= WEEKS + (CONFIG.extraWeeks || 0); w++) {
-    for (let i = 0; i < n; i++) if (attendanceStatus(data, w, i)) { AW = w; break; }
-  }
+function buildAttendance({ names, data, info, infoRefs, n, cw }) {
+  const AW = cw;
   const ncols = 2 + AW + 1; // م، الاسم، الأسابيع، عدد الغياب
-  const sh = new Sheet(SHEET_NAMES[4], ncols);
+  const sh = new Sheet(NAMES[4], ncols);
   writeHeader(sh, 'كشف الحضور والغياب', info, infoRefs);
-  const main = qs(SHEET_NAMES[0]);
+  const main = qs(NAMES[0]);
   sh.str(1, 4, 'م', S.head); sh.merge(1, 4, 1, 7, S.head);
   sh.str(2, 4, 'اسم الطالب', S.head); sh.merge(2, 4, 2, 7, S.head);
   for (let w = 1; w <= AW; w++) {
     const c = 2 + w;
     sh.str(c, 4, `الأسبوع ${toArabicDigits(w)}`, S.head); sh.merge(c, 4, c, 5, S.head);
-    const src = `${main}!${ref(3 + (w - 1) * NCRIT, 5)}`;
-    // الإضافي ليس في الورقة الرسمية: تاريخه نص ثابت
-    if (w > WEEKS) sh.str(c, 6, clean(getWeekMeta(data, w).date || ''), S.headSmall);
-    else sh.formula(c, 6, `IF(${src}="","",${src})`, clean(getWeekMeta(data, w).date || ''), S.headSmall);
+    const src = `${main}!${ref(mainCol(w, 0), 5)}`;
+    sh.formula(c, 6, `IF(${src}="","",${src})`, clean(getWeekMeta(data, w).date || ''), S.headSmall);
     sh.merge(c, 6, c, 7, S.headSmall);
   }
   const cc = ncols;
@@ -470,7 +490,9 @@ function coreXml(title) {
 }
 
 // ───────────── الواجهة العامة ─────────────
-export function buildParts({ classLabel = '', names = [], data, settings = {} } = {}) {
+/** draft=true: نسخة «متابعة» غير نهائية (بلا قيد الإكمال). الافتراضي: الكشف الرسمي (الواجهة لا تصدّره إلا بعد اكتمال الرصد). */
+export function buildParts({ classLabel = '', names = [], data, settings = {}, draft = false } = {}) {
+  DRAFT = !!draft;
   data = data || { weeks: {}, fin: {}, t: 0 };
   names = Array.isArray(names) ? names : [];
   const n = Math.min(names.length, ROWS);
@@ -479,14 +501,16 @@ export function buildParts({ classLabel = '', names = [], data, settings = {} } 
     [clean(classLabel), clean(settings.subject || '')],
     [teacher ? `أ. ${teacher}` : '', clean(settings.year || '')],
   ];
-  const { sh: main, infoRefs } = buildMain({ classLabel, names, data, info, n });
-  const ctx = { names, data, info, infoRefs, n };
+  const cw = countedWeeks(data);
+  NAMES = sheetNames(cw);
+  const { sh: main, infoRefs } = buildMain({ classLabel, names, data, info, n, cw });
+  const ctx = { names, data, info, infoRefs, n, cw };
   const sheets = [main, buildPrint({ ...ctx, period: 1 }), buildPrint({ ...ctx, period: 2 }), buildFinal(ctx), buildAttendance(ctx)];
   const parts = {
     '[Content_Types].xml': contentTypes(sheets.length),
     '_rels/.rels': ROOT_RELS,
     'docProps/app.xml': appXml(sheets),
-    'docProps/core.xml': coreXml(`كشف متابعة ${clean(classLabel)}`.trim()),
+    'docProps/core.xml': coreXml(`${DRAFT ? DRAFT_MARK : 'كشف متابعة'} ${clean(classLabel)}`.trim()),
     'xl/workbook.xml': workbookXml(sheets),
     'xl/_rels/workbook.xml.rels': workbookRels(sheets.length),
     'xl/styles.xml': stylesXml(),
@@ -506,10 +530,12 @@ export async function buildWorkbook(opts) {
   return new Blob([bytes], { type: MIME });
 }
 
-export function exportFileName(classLabel) {
+/** الرسمي: كشف_رسمي_<الصف>.xlsx · المتابعة (draft): كشف_متابعة_غير_نهائي_<الصف>.xlsx */
+export function exportFileName(classLabel, { draft = false } = {}) {
   const label = String(classLabel ?? '')
     .replace(/[\\/:*?"<>|\u0000-\u001F]/g, '')
     .trim()
     .replace(/\s+/g, '_');
-  return label ? `كشف_متابعة_${label}.xlsx` : 'كشف_متابعة.xlsx';
+  const base = draft ? 'كشف_متابعة_غير_نهائي' : 'كشف_رسمي';
+  return label ? `${base}_${label}.xlsx` : `${base}.xlsx`;
 }

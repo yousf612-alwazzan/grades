@@ -510,7 +510,7 @@ body.no-tabbar .toasts { bottom: calc(var(--safe-b) + var(--s4)); }
 
 /* نافذة اختيار الدرجة */
 .picker-head { display: flex; align-items: center; gap: var(--s2); font-size: 17px; margin-bottom: var(--s3); }
-.picker-tabs { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; margin-bottom: var(--s3); }
+.picker-tabs { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); width: 100%; margin-bottom: var(--s3); } /* --n = عدد البنود (من app.js) */
 .picker-tabs button { padding: 0 4px; font-size: 13.5px; }
 .picker-tabs button .num { display: block; font-size: 16px; color: var(--text); }
 .picker-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s2); direction: rtl; }
@@ -528,8 +528,9 @@ body.no-tabbar .toasts { bottom: calc(var(--safe-b) + var(--s4)); }
 .wk.done { border-color: color-mix(in srgb, var(--success) 45%, var(--border)); }
 .wk.done small { color: var(--success); }
 .wk.on { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 25%, transparent); }
-.fill-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--s2); }
-.fill-grid .btn.success { grid-column: span 2; }
+.fill-grid { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: var(--s2); } /* البنود في صف واحد، و«الكل» تحتها بعرض كامل */
+.fill-grid .btn.soft { padding: 0 6px; min-width: 0; white-space: normal; line-height: 1.15; text-align: center; }
+.fill-grid .btn.success { grid-column: 1 / -1; }
 
 /* إصلاحات بعد الاختبار */
 .icon-btn.labeled { min-width: var(--touch); justify-content: center; }
@@ -1738,3 +1739,8 @@ body.cloud-on .appbar [data-save-state] { display: none; }
 
 /* أزرار طويلة (الإنجليزية على الجوال): تلتف بدل أن تنقص أو تدفع الصفحة جانبيًا */
 .btn.block { max-width: 100%; box-sizing: border-box; white-space: normal; height: auto; min-height: 48px; text-align: center; line-height: 1.35; padding-block: 8px; }
+
+/* نافذة «الرصد لم يكتمل»: زر فتح الأسبوع بحجم لمس كامل في الجوال */
+@media (max-width: 899px), (pointer: coarse) {
+  .gate-wk .btn.gate-open { min-height: 48px; }
+}

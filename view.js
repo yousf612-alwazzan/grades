@@ -2,7 +2,8 @@
 import CONFIG from './config.js';
 import { ViewerLink, FrameCollector, renderQR, splitFrames, iceServersFrom, wakeLock, newShortCode, shortRoom, publishShort, fmtShortCode, relaySupported } from './live.js';
 import {
-  WEEKS, ALL_WEEKS, FIN_MAX, toArabicDigits, fmt, weekTotal, periodScore, formative, finalTotal,
+  WEEKS, ALL_WEEKS, FIN_MAX, toArabicDigits, fmt, weekTotal, formative, finalTotal, countedWeeks, convertedCriteria,
+  slotsFromRaw, SLOT_OF, WEIGHTS, REPORT_ORDER, WEEK_MAX, FORMATIVE_MAX, TOTAL_MAX,
   studentSummary, getItems, getFin, getWeekMeta, progress, weekRemaining, arCompare, round2, topStars,
 } from './grades-core.js';
 import { T, tr, trCrit, setLang, lang as curLang, translateStatic } from './i18n.js';
@@ -43,9 +44,7 @@ function fmtDate(s, short = false) {
   } catch { return ar(s); }
 }
 
-const WEEK_MAX = CONFIG.criteria.length * CONFIG.itemMax; // 20
-const FORM_MAX = WEEK_MAX * 2; // 40
-const TOTAL_MAX = FORM_MAX + FIN_MAX.reduce((a, b) => a + b, 0); // 100
+const FORM_MAX = FORMATIVE_MAX; // ٤٠ — مجموع الأسبوع من ١٥ (WEEK_MAX)، المجموع من ١٠٠ (TOTAL_MAX)
 const FRAME_MAX = 480; // أقصى طول لإطار QR الواحد على الشاشة الكبيرة
 
 // ---------- أيقونات (SVG مضمّن) ----------
@@ -450,7 +449,7 @@ function sanitizeData(d) {
     const s = {};
     for (const [i, arr] of Object.entries(w.s || {})) {
       if (!/^\d+$/.test(i) || !Array.isArray(arr)) continue;
-      s[i] = CONFIG.criteria.map((_, k) => cleanNum(arr[k], CONFIG.itemMax));
+      s[i] = slotsFromRaw(arr, (v) => cleanNum(v, CONFIG.itemMax)); // مصفوفة التخزين [b, t, a, p] — «الأدوات» المحذوفة تُهمل
     }
     const abs = {};
     for (const [i, on] of Object.entries(w.abs || {})) if (/^\d+$/.test(i) && on === true) abs[i] = true;
@@ -558,7 +557,7 @@ function applyPatch(m) {
     const wk = String(Number(m.week));
     d.weeks[wk] ||= { date: '', lesson: '', s: {} };
     d.weeks[wk].s ||= {};
-    d.weeks[wk].s[idx] = CONFIG.criteria.map((_, k) => cleanNum(m.values[k], CONFIG.itemMax));
+    d.weeks[wk].s[idx] = slotsFromRaw(m.values, (v) => cleanNum(v, CONFIG.itemMax)); // جوال قديم أو جديد: نفس الخانات
     d.weeks[wk].abs ||= {};
     if (m.absent === true) d.weeks[wk].abs[idx] = true; else delete d.weeks[wk].abs[idx];
     d.weeks[wk].star ||= {};
@@ -628,6 +627,9 @@ function sortHeader(key, label, extraCls = '') {
 }
 
 function headSub(top, sub) { return `<span class="th-top">${top}</span>${sub ? `<span class="th-sub">${sub}</span>` : ''}`; }
+// البنود بعد التحويل (السلوك ٥، المشاركة ١٠، التطبيق ٢٥) بترتيب التقارير
+const convHeads = (firstAttr = '') => { const crit = criteriaLabels(); return REPORT_ORDER.map((k, j) => `<th scope="col"${j === 0 ? firstAttr : ''}>${headSub(esc(crit[k] || ''), '/' + ar(WEIGHTS[k]))}</th>`).join(''); };
+const convCells = (conv, firstCls = '') => REPORT_ORDER.map((k, j) => cell(conv[k], WEIGHTS[k], (j === 0 ? firstCls : '') + '" data-k="c' + k)).join('');
 
 function renderGrid() {
   const d = model.data;
@@ -652,17 +654,17 @@ function renderGrid() {
 
   if (ui.view === 'summary') {
     let wk = '';
-    for (let w = 1; w <= WEEKS; w++) wk += `<th scope="col" class="c-week">${headSub(tr('أسبوع'), ar(w))}</th>`;
+    const cw = countedWeeks(d);
+    for (let w = 1; w <= cw; w++) wk += `<th scope="col" class="c-week">${headSub(tr('أسبوع'), ar(w))}</th>`;
     head = `<tr>${numTh}${nameTh}${wk}
-      <th scope="col" class="c-sep">${headSub(tr('الفترة 1'), '/' + ar(WEEK_MAX))}</th>
-      <th scope="col">${headSub(tr('الفترة 2'), '/' + ar(WEEK_MAX))}</th>
+      ${convHeads(' class="c-sep"')}
       <th scope="col" class="c-strong">${headSub(tr('البنائي'), '/' + ar(FORM_MAX))}</th>
       ${fins.map((f, k) => `<th scope="col"${k === 0 ? ' class="c-sep"' : ''}>${headSub(esc(shortFinal(f.label)), '/' + ar(f.max))}</th>`).join('')}
       <th scope="col" class="c-total">${sortHeader('total', headSub(tr('المجموع'), '/' + ar(TOTAL_MAX)))}</th></tr>`;
     for (const i of order) {
       const s = studentSummary(d, i);
       body += `<tr data-idx="${i}">${nameCell(i)}${s.weeks.map((v, w) => (absentAt(d, w + 1, i) ? absCell('w' + (w + 1)) : cell(v, WEEK_MAX, '" data-k="w' + (w + 1)))).join('')}
-        ${cell(s.p1, WEEK_MAX, ' c-sep" data-k="p1')}${cell(s.p2, WEEK_MAX, '" data-k="p2')}${cell(s.formative, FORM_MAX, ' c-strong" data-k="fo')}
+        ${convCells(s.conv, ' c-sep')}${cell(s.formative, FORM_MAX, ' c-strong" data-k="fo')}
         ${s.fin.map((v, k) => cell(v, FIN_MAX[k], (k === 0 ? ' c-sep' : '') + '" data-k="f' + k)).join('')}
         ${totalCell(s.total, 'tt')}</tr>`;
     }
@@ -678,19 +680,18 @@ function renderGrid() {
       const selTd = ed ? T`<td class="c-sel"><input type="checkbox" data-sel="${i}" ${ui.sel.has(i) ? 'checked' : ''} aria-label="تحديد ${esc(model.names[i] || '')}"></td>` : '';
       const tools = ed ? T`<td class="c-tools"><button type="button" class="ed-btn" data-ed="full">كامل</button><button type="button" class="ed-btn ${absentAt(d, w, i) ? 'on abs' : ''}" data-ed="absent">${absentAt(d, w, i) ? tr('غائب ✓') : tr('غياب')}</button><button type="button" class="ed-btn star ${starAt(d, w, i) ? 'on' : ''}" data-ed="star" aria-label="نجمة">${I.star}</button><button type="button" class="ed-btn note ${issueAt(d, w, i) ? 'issue' : ''}" data-ed="note" aria-label="ملاحظة أو تنبيه">${issueAt(d, w, i) ? '<b>!</b>' : I.note}</button></td>` : '';
       body += absentAt(d, w, i)
-        ? T`<tr data-idx="${i}" class="row-absent ${ui.sel.has(i) ? 'row-sel' : ''}">${selTd}${nameCell(i)}<td class="c-absent" colspan="${items.length}" data-k="ab">غائب</td>${totalCell(t, 'wt', WEEK_MAX)}${tools}</tr>`
+        ? T`<tr data-idx="${i}" class="row-absent ${ui.sel.has(i) ? 'row-sel' : ''}">${selTd}${nameCell(i)}<td class="c-absent" colspan="${items.length}" data-k="ab">غائب</td>${totalCell(null, 'wt', WEEK_MAX)}${tools}</tr>` // الغائب: «—» لا «٠»
         : `<tr data-idx="${i}" class="${ui.sel.has(i) ? 'row-sel' : ''}">${selTd}${nameCell(i)}${items.map((v, k) => cell(v, CONFIG.itemMax, ' c-crit' + (ed ? ' editable' : '') + '" data-k="i' + k)).join('')}${totalCell(t, 'wt', WEEK_MAX)}${tools}</tr>`;
     }
   } else {
     head = `<tr>${numTh}${nameTh}
-      <th scope="col">${headSub(tr('الفترة 1'), '/' + ar(WEEK_MAX))}</th>
-      <th scope="col">${headSub(tr('الفترة 2'), '/' + ar(WEEK_MAX))}</th>
+      ${convHeads('')}
       <th scope="col" class="c-strong">${headSub(tr('التقويم البنائي'), '/' + ar(FORM_MAX))}</th>
       ${fins.map((f, k) => `<th scope="col"${k === 0 ? ' class="c-sep"' : ''}>${headSub(esc(f.label), '/' + ar(f.max))}</th>`).join('')}
       <th scope="col" class="c-total">${sortHeader('total', headSub(tr('المجموع النهائي'), '/' + ar(TOTAL_MAX)))}</th></tr>`;
     for (const i of order) {
       const fin = getFin(d, i);
-      body += `<tr data-idx="${i}">${nameCell(i)}${cell(periodScore(d, i, 1), WEEK_MAX, '" data-k="p1')}${cell(periodScore(d, i, 2), WEEK_MAX, '" data-k="p2')}
+      body += `<tr data-idx="${i}">${nameCell(i)}${convCells(convertedCriteria(d, i), '')}
         ${cell(formative(d, i), FORM_MAX, ' c-strong" data-k="fo')}${fin.map((v, k) => cell(v, FIN_MAX[k], (k === 0 ? ' c-sep' : '') + (ui.editing && canEdit() ? ' editable' : '') + '" data-k="f' + k)).join('')}${totalCell(finalTotal(d, i), 'tt')}</tr>`;
     }
   }
@@ -766,7 +767,7 @@ function openPop(td, i) {
       value = n;
     }
     if (isFin) sendEdit({ kind: 'fin', idx: i, k: idx, value });
-    else sendEdit({ kind: 'item', week: ui.week, idx: i, k: idx, value });
+    else sendEdit({ kind: 'item', week: ui.week, idx: i, k: SLOT_OF[idx], value }); // k = خانة التخزين [b, t, a, p]
     closePop();
   };
   popEl.addEventListener('click', (e) => {
@@ -821,7 +822,7 @@ function openBulkItemPop(anchor, idxs) {
     if (!b) return;
     if (b.dataset.pv === 'close') return closePop();
     const value = Number(b.dataset.pv);
-    idxs.forEach((i) => { if (!absentAt(model.data, ui.week, i)) sendEdit({ kind: 'item', week: ui.week, idx: i, k, value }); });
+    idxs.forEach((i) => { if (!absentAt(model.data, ui.week, i)) sendEdit({ kind: 'item', week: ui.week, idx: i, k: SLOT_OF[k], value }); });
     closePop();
     toast(T`${crit[k]} ${ar(value)} لـ ${ar(idxs.length)} طالب`);
   });
@@ -1050,11 +1051,11 @@ function renderSidebar() {
 
 function renderToolbar() {
   let title = '', sub = '';
-  if (ui.view === 'summary') { title = tr('ملخص الدرجات'); sub = T`مجموع كل أسبوع من ${ar(WEEK_MAX)} · الفترات · التقويم البنائي · الدرجات النهائية`; }
+  if (ui.view === 'summary') { title = tr('ملخص الدرجات'); sub = T`مجموع كل أسبوع من ${ar(WEEK_MAX)} · السلوك والمشاركة والتطبيق · التقويم البنائي · الدرجات النهائية`; }
   else if (ui.view === 'week') {
     const meta = getWeekMeta(model.data, ui.week);
     title = T`الأسبوع ${ar(ui.week)}`;
-    sub = [ui.week > WEEKS ? T`<span class="tb-chip extra">أسبوع إضافي — لا يدخل في المجموع</span>` : '', meta.date ? `<span class="tb-chip">${I.calendar}<span data-meta="date">${esc(fmtDate(meta.date))}</span></span>` : '', meta.lesson ? `<span class="tb-lesson" data-meta="lesson">${esc(meta.lesson)}</span>` : ''].filter(Boolean).join('') || tr('<span class="muted">لم يُحدَّد التاريخ أو الدرس بعد</span>');
+    sub = [ui.week > countedWeeks(model.data) ? T`<span class="tb-chip extra">أسبوع إضافي — يدخل في المجموع إذا رُصد</span>` : '', meta.date ? `<span class="tb-chip">${I.calendar}<span data-meta="date">${esc(fmtDate(meta.date))}</span></span>` : '', meta.lesson ? `<span class="tb-lesson" data-meta="lesson">${esc(meta.lesson)}</span>` : ''].filter(Boolean).join('') || tr('<span class="muted">لم يُحدَّد التاريخ أو الدرس بعد</span>');
   } else { title = tr('الدرجات النهائية'); sub = T`التقويم البنائي من ${ar(FORM_MAX)} + المشاريع والاختبار العملي = ${ar(TOTAL_MAX)}`; }
   const sorts = [['num', tr('الترتيب')], ['name', tr('الاسم')], ['total', tr('المجموع')]];
   const editBtn = canEdit() ? `<button type="button" class="btn ${ui.editing ? 'primary' : ''} edit-toggle" data-edit-toggle aria-pressed="${ui.editing}">${ui.editing ? I.check + ' ' + esc(tr('إنهاء الرصد')) : I.edit + ' ' + esc(tr('وضع الرصد'))}</button>` : '';
@@ -1190,10 +1191,10 @@ function studentDetail(i, big = false) {
   let rows = '';
   for (let w = 1; w <= ALL_WEEKS; w++) {
     const items = getItems(d, w, i);
-    if (w > WEEKS && !absentAt(d, w, i) && items.every((v) => v == null)) continue; // الأسبوع الإضافي يظهر إن رُصد فيه شيء
+    if (w > s.cw && !absentAt(d, w, i) && items.every((v) => v == null)) continue; // بعد الأسابيع المحسوبة: إن رُصد فيه شيء فقط
     const meta = getWeekMeta(d, w);
     rows += T`<tr><th scope="row"><span class="wk-n">أسبوع ${ar(w)}</span>${meta.date ? `<span class="wk-d">${esc(fmtDate(meta.date, true))}</span>` : ''}</th>
-      ${absentAt(d, w, i) ? T`<td class="c-absent" colspan="${items.length}">غائب</td>` : items.map((v, k) => cell(v, CONFIG.itemMax, '" data-k="w' + w + 'i' + k)).join('')}${totalCell(w > WEEKS ? weekTotal(d, w, i) : s.weeks[w - 1], 'w' + w + 't', WEEK_MAX)}</tr>`;
+      ${absentAt(d, w, i) ? T`<td class="c-absent" colspan="${items.length}">غائب</td>` : items.map((v, k) => cell(v, CONFIG.itemMax, '" data-k="w' + w + 'i' + k)).join('')}${totalCell(absentAt(d, w, i) ? null : weekTotal(d, w, i), 'w' + w + 't', WEEK_MAX)}</tr>`;
   }
   const tile = (label, v, max, k, strong = false) => T`<div class="tile${strong ? ' strong' : ''}${v != null && v >= max ? ' full' : ''}" data-k="${k}"><span class="tile-label">${esc(label)}</span><strong>${fmt(v)}</strong><span class="tile-max">من ${ar(max)}</span></div>`;
   const total = s.total;
@@ -1218,7 +1219,7 @@ function studentDetail(i, big = false) {
         </section>
         <section class="detail-side">
           <h3>التقويم البنائي</h3>
-          <div class="tiles">${tile(tr('الفترة الأولى'), s.p1, WEEK_MAX, 'p1')}${tile(tr('الفترة الثانية'), s.p2, WEEK_MAX, 'p2')}${tile(tr('التقويم البنائي'), s.formative, FORM_MAX, 'fo', true)}</div>
+          <div class="tiles">${REPORT_ORDER.map((k) => tile(crit[k] || '', s.conv[k], WEIGHTS[k], 'c' + k)).join('')}${tile(tr('التقويم البنائي'), s.formative, FORM_MAX, 'fo', true)}</div>
           <h3>الدرجات النهائية</h3>
           <div class="tiles">${fins.map((f, k) => tile(f.label, s.fin[k], f.max, 'f' + k)).join('')}</div>
         </section>

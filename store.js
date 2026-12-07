@@ -1,13 +1,15 @@
 // التخزين المحلي (IndexedDB) والنسخ الاحتياطي.
 // لا يُلمس indexedDB عند الاستيراد، لذا يمكن استيراد الدوال الصافية من Node.
 import CONFIG from './config.js';
-import { ALL_WEEKS, ITEMS, ITEM_MAX, FIN_MAX, emptyClassData, parseScore, round2, NOTE_MAX_LEN, NOTES_PER_STUDENT, noteShape } from './grades-core.js';
+import { ALL_WEEKS, ITEM_MAX, FIN_MAX, RETIRED_SLOTS, emptyClassData, parseScore, round2, slotsFromRaw, NOTE_MAX_LEN, NOTES_PER_STUDENT, noteShape } from './grades-core.js';
 import { T, tr } from './i18n.js';
 
 const DB_NAME = 'grades-followup';
 const DB_VERSION = 1;
 const STORES = ['classes', 'settings', 'grades', 'meta'];
-const SCHEMA = 3;
+// 4 (2026-12-07): حُذف بند «الأدوات» — خانته (1) في مصفوفة كل طالب/أسبوع تُمسح (null) ولا تُقرأ بعدها.
+// شكل المصفوفة لم يتغير (٤ خانات) حتى لا تختلط البنود عند الأجهزة القديمة.
+const SCHEMA = 4;
 
 // ---------- IndexedDB ----------
 
@@ -83,10 +85,14 @@ export async function loadAll() {
     get('classes', 'list'), get('settings', 'settings'), entries('grades'), entries('meta'),
   ]);
   const meta = Object.fromEntries(metaEntries);
-  if (meta.schema !== SCHEMA) await setMeta('schema', SCHEMA);
   const list = Array.isArray(classes) ? classes : [];
   const grades = {};
   for (const [k, v] of gradeEntries) grades[k] = v || emptyClassData();
+  // ترحيل ٣ → ٤: مسح درجات «الأدوات» المحذوفة من كل الصفوف (مرة واحدة)
+  if (!(Number(meta.schema) >= 4)) {
+    for (const [k, v] of Object.entries(grades)) if (migrateRetiredSlots(v)) await put('grades', k, clone(v));
+  }
+  if (meta.schema !== SCHEMA) await setMeta('schema', SCHEMA);
   for (const c of list) grades[c.id] ||= emptyClassData();
   return {
     classes: list,
@@ -146,6 +152,23 @@ const ERR_APP = tr('هذا الملف ليس نسخة احتياطية من تط
 const ERR_NEWER = tr('هذه النسخة الاحتياطية من إصدار أحدث من التطبيق. حدّث التطبيق ثم أعد المحاولة.');
 const ERR_SHAPE = tr('النسخة الاحتياطية ناقصة أو تالفة ولا يمكن استرجاعها.');
 
+/** يمسح خانات البنود المحذوفة (الأدوات) في كل الأسابيع وفي درجات ما قبل الغياب — في مكانه.
+ *  لا يغيّر طول المصفوفات ولا أي بند آخر. يرجع true إن تغيّر شيء. */
+export function migrateRetiredSlots(data) {
+  let changed = false;
+  for (const w of Object.values(data?.weeks || {})) {
+    if (!w || typeof w !== 'object') continue;
+    for (const bag of [w.s, w.absPrev]) {
+      if (!bag || typeof bag !== 'object') continue;
+      for (const arr of Object.values(bag)) {
+        if (!Array.isArray(arr)) continue;
+        for (const k of RETIRED_SLOTS) if (k < arr.length && arr[k] !== null) { arr[k] = null; changed = true; }
+      }
+    }
+  }
+  return changed;
+}
+
 // قيمة درجة آمنة: رقم ضمن [0, max] أو null
 export function sanitizeScore(v, max) {
   if (typeof v === 'number') return Number.isFinite(v) && v >= 0 && v <= max ? round2(v) : null;
@@ -165,7 +188,7 @@ export function sanitizeClassData(raw) {
     const s = {};
     for (const [idx, arr] of Object.entries(w.s || {})) {
       if (!/^\d+$/.test(idx) || !Array.isArray(arr)) continue;
-      s[idx] = Array.from({ length: ITEMS }, (_, i) => sanitizeScore(arr[i], ITEM_MAX));
+      s[idx] = slotsFromRaw(arr, (v) => sanitizeScore(v, ITEM_MAX)); // الخانة المحذوفة (الأدوات) → null دائمًا
     }
     out.weeks[String(n)] = { date: typeof w.date === 'string' ? w.date : '', lesson: typeof w.lesson === 'string' ? w.lesson : '', s };
     const abs = sanitizeAbs(w.abs);
@@ -175,7 +198,7 @@ export function sanitizeClassData(raw) {
       const ap = {};
       for (const [idx, arr] of Object.entries(w.absPrev)) {
         if (!abs[idx] || !Array.isArray(arr)) continue;
-        const v = Array.from({ length: ITEMS }, (_, i) => sanitizeScore(arr[i], ITEM_MAX));
+        const v = slotsFromRaw(arr, (x) => sanitizeScore(x, ITEM_MAX));
         if (v.some((x) => x != null)) ap[idx] = v;
       }
       if (Object.keys(ap).length) out.weeks[String(n)].absPrev = ap;

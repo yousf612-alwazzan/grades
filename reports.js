@@ -1,33 +1,41 @@
 // كشوف قابلة للطباعة / الحفظ PDF (A4 أفقي). توليد HTML صافٍ: لا DOM ولا شبكة عند الاستيراد،
 // فيمكن استيراده من Node للاختبار. الواجهة تضع الناتج داخل <div id="print-root"> ثم تستدعي platform.print().
 //
-// gradesReportHTML     : كشف الدرجات (part: 'p1' | 'p2' | 'final' | 'all')
+// gradesReportHTML     : كشف الدرجات (part: 'p1' | 'p2' | 'final' | 'r4060' | 'all') — final/r4060 رسميان (OFFICIAL_PARTS)
 // attendanceReportHTML : كشف الحضور والغياب
 // studentReportHTML    : تقرير طالب واحد (يشمل الملاحظات — لا يُطبع إلا بطلب المعلم لهذا الطالب)
 // REPORT_CSS           : تنسيق الكشوف + قواعد الطباعة (يُحقن مرة واحدة في <style>)
 
 import CONFIG from './config.js';
 import {
-  WEEKS, ALL_WEEKS, weekTotal, isExtraWeek, ITEMS, ITEM_MAX, FIN_MAX, getItems, getWeekMeta, studentSummary, isAbsent, attendanceStatus,
-  attendanceSummary, getNotes, toArabicDigits, fmt,
+  WEEKS, ALL_WEEKS, weekTotal, ITEM_MAX, FIN_MAX, getItems, getWeekMeta, studentSummary, isAbsent, attendanceStatus,
+  attendanceSummary, getNotes, toArabicDigits, fmt, countedWeeks, WEEK_MAX, FORMATIVE_MAX, TOTAL_MAX, WEIGHTS, REPORT_ORDER,
 } from './grades-core.js';
 import { T, tr, trCrit, isEn } from './i18n.js';
 
-const WEEK_MAX = ITEMS * ITEM_MAX;                 // ٢٠
 const HALF = Math.ceil(WEEKS / 2);                 // ٥
-const FORMATIVE_MAX = WEEK_MAX * 2;                // ٤٠
-const TOTAL_MAX = FORMATIVE_MAX + FIN_MAX.reduce((a, b) => a + b, 0); // ١٠٠
+const FINALS_MAX = FIN_MAX.reduce((a, b) => a + b, 0); // ٦٠
 const DASH = '—';
-// الأسابيع ١–١٠ دائمًا، والإضافية (١١–١٥) حتى آخر أسبوع إضافي رُصد فيه شيء
+// الأسابيع المحسوبة (١٠ على الأقل)، وأي أسبوع بعدها فيه تاريخ أو رصد
 function weeksShown(data, n) {
-  let last = WEEKS;
-  for (let w = WEEKS + 1; w <= ALL_WEEKS; w++) if (weekStarted(data, w, n)) last = w;
+  let last = countedWeeks(data);
+  for (let w = last + 1; w <= ALL_WEEKS; w++) if (weekStarted(data, w, n)) last = w;
   return Array.from({ length: last }, (_, k) => k + 1);
 }
+/** الكشوف الرسمية/النهائية: لا تُصدَّر إلا بعد اكتمال الرصد (انظر missingForOfficial في grades-core) */
+export const OFFICIAL_PARTS = ['final', 'r4060'];
+export const isOfficialPart = (part) => OFFICIAL_PARTS.includes(part);
 const ABS = tr('غ');
 const PRESENT = '✓';
 
 const ar = toArabicDigits;
+// عدد الأسابيع بصيغة العدد الصحيحة بعد حرف جر: أسبوع واحد، أسبوعين، ٣–١٠ أسابيع، ١١+ أسبوعًا
+function weeksWord(n) {
+  if (n === 1) return tr('أسبوع واحد');
+  if (n === 2) return tr('أسبوعين');
+  if (n % 100 >= 3 && n % 100 <= 10) return T`${ar(n)} أسابيع`;
+  return T`${ar(n)} أسبوعًا`;
+}
 // اتجاه الكشف ولغته حسب لغة الواجهة (الإنجليزية LTR)
 const dirAttr = () => (isEn() ? 'dir="ltr" lang="en"' : 'dir="rtl" lang="ar"');
 function esc(s) {
@@ -99,71 +107,83 @@ function summaryStrip(items) {
 }
 
 const PARTS = {
-  p1: { get title() { return tr('الفترة الأولى'); }, weeks: [1, HALF] },
-  p2: { get title() { return tr('الفترة الثانية'); }, weeks: [HALF + 1, WEEKS] },
+  p1: { get title() { return tr('الفترة الأولى'); } },
+  p2: { get title() { return tr('الفترة الثانية'); } },
   final: { get title() { return tr('رصد الدرجات النهائية'); } },
+  r4060: { get title() { return tr('رصد 40 + 60'); } },
   all: { get title() { return tr('الكشف الشامل'); } },
 };
+// أسابيع كشف الفترة: الأولى ١–٥، والثانية ٦ حتى آخر أسبوع محسوب
+const partWeeks = (P, data) => (P === 'p1' ? [1, HALF] : P === 'p2' ? [HALF + 1, countedWeeks(data)] : [1, countedWeeks(data)]);
+const critLabel = (k) => esc(trCrit(CONFIG.criteria[k].label));
 
-/** كشف الدرجات. p1/p2: البنود الأربعة ومجموع كل أسبوع ودرجة الفترة. final: الفترتان والبنائي والنهائي.
- *  all: مجاميع الأسابيع ١–١٠ والفترتان والبنائي والنهائي والمجموع. لا يتضمن الملاحظات. */
+/** كشف الدرجات. p1/p2: البنود الثلاثة ومجموع كل أسبوع (من ١٥). final: البنائي والمشاريع والعملي والمجموع.
+ *  r4060: رصد ٤٠ + ٦٠ (السلوك ٥، المشاركة ١٠، التطبيق ٢٥، البنائي ٤٠، المشاريع والعملي ومجموعها ٦٠، المجموع ١٠٠).
+ *  all: مجاميع الأسابيع المحسوبة والبنائي والنهائي والمجموع. لا يتضمن الملاحظات. */
 export function gradesReportHTML({ classLabel = '', names = [], data, settings = {}, part = 'all', date } = {}) {
   const P = PARTS[part] ? part : 'all';
   const n = n0(names);
   names = cleanNames(names);
   data = data || { weeks: {}, fin: {}, t: 0 };
+  const [pw0, pw1] = partWeeks(P, data);
   const sub = P === 'p1' || P === 'p2'
-    ? T`${PARTS[P].title} (الأسابيع ${ar(PARTS[P].weeks[0])}–${ar(PARTS[P].weeks[1])})`
+    ? T`${PARTS[P].title} (الأسابيع ${ar(pw0)}–${ar(pw1)})`
     : PARTS[P].title;
   let head, rows = [];
   const finHeads = CONFIG.finals.map(f => `<th class="col-fin">${esc(trCrit(f.label))} ${of(f.max)}</th>`).join('');
+  const sums = []; for (let i = 0; i < n; i++) sums.push(studentSummary(data, i));
+  const absCell = `<td class="num abs-t">${ABS}</td>`;
 
   if (P === 'p1' || P === 'p2') {
-    const [w0, w1] = PARTS[P].weeks;
-    const ws = []; for (let w = w0; w <= w1; w++) ws.push(w);
-    head = T`<tr><th rowspan="2" class="col-m">م</th><th rowspan="2" class="col-name">اسم الطالب</th>${ws.map(w => weekHead(w, data, ` colspan="${ITEMS + 1}"`)).join('')}<th rowspan="2" class="col-p">${PARTS[P].title} ${of(WEEK_MAX)}</th></tr>
+    const ws = []; for (let w = pw0; w <= pw1; w++) ws.push(w);
+    head = T`<tr><th rowspan="2" class="col-m">م</th><th rowspan="2" class="col-name">اسم الطالب</th>${ws.map(w => weekHead(w, data, ` colspan="${CONFIG.criteria.length + 1}"`)).join('')}</tr>
 <tr>${ws.map(() => CONFIG.criteria.map(c => `<th class="crit">${esc(trCrit(c.short))}</th>`).join('') + T`<th class="crit tot">المجموع</th>`).join('')}</tr>`;
     for (let i = 0; i < n; i++) {
-      const s = studentSummary(data, i);
       const cells = ws.map(w => {
-        if (isAbsent(data, w, i)) return T`<td class="abs" colspan="${ITEMS}">غائب</td><td class="num tot abs-t">${ABS}</td>`;
-        return getItems(data, w, i).map(v => numCell(v, '', ITEM_MAX)).join('') + numCell(w > WEEKS ? weekTotal(data, w, i) : s.weeks[w - 1], 'tot', WEEK_MAX);
+        if (isAbsent(data, w, i)) return T`<td class="abs" colspan="${CONFIG.criteria.length}">غائب</td><td class="num tot abs-t">${ABS}</td>`;
+        return getItems(data, w, i).map(v => numCell(v, '', ITEM_MAX)).join('') + numCell(weekTotal(data, w, i), 'tot', WEEK_MAX);
       }).join('');
-      rows.push(`<tr><td class="num m">${ar(i + 1)}</td>${nameCell(names[i])}${cells}${numCell(P === 'p1' ? s.p1 : s.p2, 'strong', WEEK_MAX)}</tr>`);
+      rows.push(`<tr><td class="num m">${ar(i + 1)}</td>${nameCell(names[i])}${cells}</tr>`);
     }
   } else if (P === 'final') {
-    head = T`<tr><th class="col-m">م</th><th class="col-name">اسم الطالب</th><th>الفترة الأولى ${of(WEEK_MAX)}</th><th>الفترة الثانية ${of(WEEK_MAX)}</th><th>التقويم البنائي ${of(FORMATIVE_MAX)}</th>${finHeads}<th>المجموع ${of(TOTAL_MAX)}</th></tr>`;
+    head = T`<tr><th class="col-m">م</th><th class="col-name">اسم الطالب</th><th>التقويم البنائي ${of(FORMATIVE_MAX)}</th>${finHeads}<th>المجموع ${of(TOTAL_MAX)}</th></tr>`;
     for (let i = 0; i < n; i++) {
-      const s = studentSummary(data, i);
-      rows.push(`<tr><td class="num m">${ar(i + 1)}</td>${nameCell(names[i])}${numCell(s.p1, '', WEEK_MAX)}${numCell(s.p2, '', WEEK_MAX)}${numCell(s.formative, 'tot', FORMATIVE_MAX)}${s.fin.map((v, k) => numCell(v, '', FIN_MAX[k])).join('')}${numCell(s.total, 'strong', TOTAL_MAX)}</tr>`);
+      const s = sums[i];
+      rows.push(`<tr><td class="num m">${ar(i + 1)}</td>${nameCell(names[i])}${numCell(s.formative, 'tot', FORMATIVE_MAX)}${s.fin.map((v, k) => numCell(v, '', FIN_MAX[k])).join('')}${numCell(s.total, 'strong', TOTAL_MAX)}</tr>`);
+    }
+  } else if (P === 'r4060') {
+    head = T`<tr><th rowspan="2" class="col-m">م</th><th rowspan="2" class="col-name">اسم الطالب</th><th colspan="${REPORT_ORDER.length + 1}">التقويم البنائي</th><th colspan="${CONFIG.finals.length + 1}">المشاريع والاختبار العملي</th><th rowspan="2">المجموع ${of(TOTAL_MAX)}</th></tr>
+<tr>${REPORT_ORDER.map(k => `<th>${critLabel(k)} ${of(WEIGHTS[k])}</th>`).join('')}<th>${tr('البنائي')} ${of(FORMATIVE_MAX)}</th>${finHeads}<th>${tr('المجموع')} ${of(FINALS_MAX)}</th></tr>`;
+    for (let i = 0; i < n; i++) {
+      const s = sums[i];
+      rows.push(`<tr><td class="num m">${ar(i + 1)}</td>${nameCell(names[i])}${REPORT_ORDER.map(k => numCell(s.conv[k], '', WEIGHTS[k])).join('')}${numCell(s.formative, 'tot', FORMATIVE_MAX)}${s.fin.map((v, k) => numCell(v, '', FIN_MAX[k])).join('')}${numCell(s.finSum, 'tot', FINALS_MAX)}${numCell(s.total, 'strong', TOTAL_MAX)}</tr>`);
     }
   } else {
-    const ws = []; for (let w = 1; w <= WEEKS; w++) ws.push(w);
+    const ws = []; for (let w = 1; w <= pw1; w++) ws.push(w);
     const live = ws.map((w) => weekStarted(data, w, n));
-    head = T`<tr><th class="col-m">م</th><th class="col-name">اسم الطالب</th>${ws.map(w => weekHead(w, data, live[w - 1] ? '' : ' data-future="1"', true)).join('')}<th>الفترة الأولى ${of(WEEK_MAX)}</th><th>الفترة الثانية ${of(WEEK_MAX)}</th><th>التقويم البنائي ${of(FORMATIVE_MAX)}</th>${finHeads}<th>المجموع ${of(TOTAL_MAX)}</th></tr>`;
+    head = T`<tr><th class="col-m">م</th><th class="col-name">اسم الطالب</th>${ws.map(w => weekHead(w, data, live[w - 1] ? '' : ' data-future="1"', true)).join('')}<th>التقويم البنائي ${of(FORMATIVE_MAX)}</th>${finHeads}<th>المجموع ${of(TOTAL_MAX)}</th></tr>`;
     for (let i = 0; i < n; i++) {
-      const s = studentSummary(data, i);
-      const wk = ws.map(w => (!live[w - 1] ? '<td class="num future"></td>' : isAbsent(data, w, i) ? `<td class="num abs-t">${ABS}</td>` : numCell(s.weeks[w - 1], '', WEEK_MAX))).join('');
-      rows.push(`<tr><td class="num m">${ar(i + 1)}</td>${nameCell(names[i])}${wk}${numCell(s.p1, 'tot', WEEK_MAX)}${numCell(s.p2, 'tot', WEEK_MAX)}${numCell(s.formative, 'tot', FORMATIVE_MAX)}${s.fin.map((v, k) => numCell(v, '', FIN_MAX[k])).join('')}${numCell(s.total, 'strong', TOTAL_MAX)}</tr>`);
+      const s = sums[i];
+      const wk = ws.map(w => (!live[w - 1] ? '<td class="num future"></td>' : isAbsent(data, w, i) ? absCell : numCell(s.weeks[w - 1], '', WEEK_MAX))).join('');
+      rows.push(`<tr><td class="num m">${ar(i + 1)}</td>${nameCell(names[i])}${wk}${numCell(s.formative, 'tot', FORMATIVE_MAX)}${s.fin.map((v, k) => numCell(v, '', FIN_MAX[k])).join('')}${numCell(s.total, 'strong', TOTAL_MAX)}</tr>`);
     }
   }
   if (!rows.length) rows.push(T`<tr><td class="empty" colspan="99">لا يوجد طلاب في هذا الصف</td></tr>`);
+  const conv = REPORT_ORDER.map(k => `${critLabel(k)} ${ar(WEIGHTS[k])}`).join(tr('، '));
   const note = P === 'p1' || P === 'p2' || P === 'all'
-    ? T`<p class="r-legend">«${ABS}» = غائب في ذلك الأسبوع (درجاته أصفار) · «${DASH}» = لم تُرصد بعد · <span class="lg-low">ملوّن</span> = أقل من نصف الدرجة · مجموع الأسبوع من ${ar(WEEK_MAX)}</p>`
-    : T`<p class="r-legend">«${DASH}» = لم تُرصد بعد · <span class="lg-low">ملوّن</span> = أقل من نصف الدرجة</p>`;
+    ? T`<p class="r-legend">«${ABS}» = غائب في ذلك الأسبوع (لا يُحسب عليه) · «${DASH}» = لم تُرصد بعد · <span class="lg-low">ملوّن</span> = أقل من نصف الدرجة · مجموع الأسبوع من ${ar(WEEK_MAX)}</p>`
+    : T`<p class="r-legend">التقويم البنائي = متوسط كل بند (من ${ar(ITEM_MAX)}) على ${weeksWord(pw1)} بعد التحويل: ${conv} · أسابيع الغياب لا تُحسب على الطالب · «${DASH}» = لم تُرصد بعد · <span class="lg-low">ملوّن</span> = أقل من نصف الدرجة</p>`;
   // ملخص الصف: عدد الطلاب، الأسابيع المرصودة، المتوسطات، ومن هم دون النصف
-  const sums = []; for (let i = 0; i < n; i++) sums.push(studentSummary(data, i));
-  const [rw0, rw1] = PARTS[P].weeks || [1, WEEKS];
-  let recorded = 0; for (let w = rw0; w <= rw1; w++) if (weekStarted(data, w, n)) recorded++;
+  let recorded = 0; for (let w = pw0; w <= pw1; w++) if (weekStarted(data, w, n)) recorded++;
   const fmtAvg = (v, m) => (v == null ? DASH : T`${fmt(v)} <small>من ${ar(m)}</small>`);
   const lowN = (k, m) => sums.filter((x) => typeof x[k] === 'number' && x[k] < m / 2).length;
+  const period = P === 'p1' || P === 'p2';
   const strip = n ? summaryStrip([
     [tr('عدد الطلاب'), ar(n)],
-    P === 'final' ? null : [tr('الأسابيع المرصودة'), T`${ar(recorded)} <small>من ${ar(rw1 - rw0 + 1)}</small>`],
-    P === 'p2' ? null : [tr('متوسط الفترة الأولى'), fmtAvg(avg(sums.map((x) => x.p1)), WEEK_MAX)],
-    P === 'p1' ? null : [tr('متوسط الفترة الثانية'), fmtAvg(avg(sums.map((x) => x.p2)), WEEK_MAX)],
-    P === 'all' || P === 'final' ? [tr('متوسط المجموع'), fmtAvg(avg(sums.map((x) => x.total)), TOTAL_MAX)] : null,
-    P === 'p2' ? [tr('دون النصف'), ar(lowN('p2', WEEK_MAX)), 'warn'] : P === 'p1' ? [tr('دون النصف'), ar(lowN('p1', WEEK_MAX)), 'warn'] : [tr('دون النصف في المجموع'), ar(lowN('total', TOTAL_MAX)), 'warn'],
+    P === 'final' ? null : [tr('الأسابيع المرصودة'), T`${ar(recorded)} <small>من ${ar(pw1 - pw0 + 1)}</small>`],
+    [tr('متوسط التقويم البنائي'), fmtAvg(avg(sums.map((x) => x.formative)), FORMATIVE_MAX)],
+    period ? null : [tr('متوسط المجموع'), fmtAvg(avg(sums.map((x) => x.total)), TOTAL_MAX)],
+    period ? [tr('دون النصف في البنائي'), ar(lowN('formative', FORMATIVE_MAX)), 'warn'] : [tr('دون النصف في المجموع'), ar(lowN('total', TOTAL_MAX)), 'warn'],
   ]) : '';
   return `<div class="report report-grades report-${P}" ${dirAttr()}>
 ${headerBlock({ title: T`كشف درجات الصف ${bdi(classLabel)}`.trim(), subtitle: esc(sub), classLabel, settings })}
@@ -227,21 +247,18 @@ export function studentReportHTML({ classLabel = '', names = [], data, settings 
   const crit = CONFIG.criteria.map(c => `<th>${esc(trCrit(c.label))} ${of(ITEM_MAX)}</th>`).join('');
   const wrows = [];
   let absN = 0;
-  let extraShown = false;
   for (let w = 1; w <= ALL_WEEKS; w++) {
     const m = getWeekMeta(data, w);
     const absent = isAbsent(data, w, idx);
-    // الأسبوع الإضافي يظهر إن رُصد فيه شيء فقط
-    if (w > WEEKS && !absent && getItems(data, w, idx).every(v => v === null)) continue;
+    // بعد الأسابيع المحسوبة: لا يظهر إلا ما رُصد فيه شيء (لا يحدث عادةً)
+    if (w > s.cw && !absent && getItems(data, w, idx).every(v => v === null)) continue;
     if (absent) absN++;
-    const extra = isExtraWeek(w);
-    if (extra) extraShown = true;
-    // الإضافي: مجموعه من بنوده (لا يدخل في الفترات ولا المجموع)
     const items = absent
-      ? T`<td class="abs" colspan="${ITEMS}">غائب</td><td class="num tot abs-t">${ABS}</td>`
-      : getItems(data, w, idx).map(v => numCell(v, '', ITEM_MAX)).join('') + numCell(extra ? weekTotal(data, w, idx) : s.weeks[w - 1], 'tot', WEEK_MAX);
-    wrows.push(`<tr><td class="num">${ar(w)}${extra ? '*' : ''}</td><td class="num">${weekDate(m.date) || DASH}</td><td class="lesson">${m.lesson ? esc(m.lesson) : DASH}</td>${items}</tr>`);
+      ? T`<td class="abs" colspan="${CONFIG.criteria.length}">غائب</td><td class="num tot abs-t">${ABS}</td>`
+      : getItems(data, w, idx).map(v => numCell(v, '', ITEM_MAX)).join('') + numCell(weekTotal(data, w, idx), 'tot', WEEK_MAX);
+    wrows.push(`<tr><td class="num">${ar(w)}</td><td class="num">${weekDate(m.date) || DASH}</td><td class="lesson">${m.lesson ? esc(m.lesson) : DASH}</td>${items}</tr>`);
   }
+  const convRows = REPORT_ORDER.map(k => `<tr><th>${critLabel(k)}</th><td class="num">${fmt(s.conv[k])} ${of(WEIGHTS[k])}</td></tr>`).join('');
   const fins = CONFIG.finals.map((f, i) => `<tr><th>${esc(trCrit(f.label))}</th><td class="num">${fmt(s.fin[i])} ${of(f.max)}</td></tr>`).join('');
   const notes = getNotes(data, idx);
   const notesHtml = notes.length
@@ -251,13 +268,14 @@ export function studentReportHTML({ classLabel = '', names = [], data, settings 
 ${headerBlock({ title: esc(tr('تقرير متابعة طالب')), subtitle: T`الطالب: ${bdi(names[idx] ?? '')}`, classLabel, settings })}
 <div class="st-grid">
 <section class="st-weeks"><h2>درجات الأسابيع</h2>
-<table class="r-table"><thead><tr><th>الأسبوع</th><th>التاريخ</th><th>الدرس</th>${crit}<th>المجموع ${of(WEEK_MAX)}</th></tr></thead><tbody>${wrows.join('')}</tbody></table>${extraShown ? `<p class="r-legend">* ${tr('أسبوع إضافي — لا يدخل في المجموع')}</p>` : ''}</section>
+<table class="r-table"><thead><tr><th>الأسبوع</th><th>التاريخ</th><th>الدرس</th>${crit}<th>المجموع ${of(WEEK_MAX)}</th></tr></thead><tbody>${wrows.join('')}</tbody></table>
+<p class="r-legend">${T`أسابيع الغياب لا تُحسب على الطالب · الأسابيع المحسوبة: ${ar(s.cw)}`}</p></section>
 <section class="st-side"><h2>الملخص</h2>
 <table class="r-table r-kv"><tbody>
-<tr><th>الفترة الأولى</th><td class="num">${fmt(s.p1)} ${of(WEEK_MAX)}</td></tr>
-<tr><th>الفترة الثانية</th><td class="num">${fmt(s.p2)} ${of(WEEK_MAX)}</td></tr>
+${convRows}
 <tr><th>التقويم البنائي</th><td class="num">${fmt(s.formative)} ${of(FORMATIVE_MAX)}</td></tr>
 ${fins}
+<tr><th>مجموع المشاريع والعملي</th><td class="num">${fmt(s.finSum)} ${of(FINALS_MAX)}</td></tr>
 <tr class="strong-row"><th>المجموع</th><td class="num">${fmt(s.total)} ${of(TOTAL_MAX)}</td></tr>
 <tr><th>أسابيع الغياب</th><td class="num">${ar(absN)}</td></tr>
 </tbody></table>
@@ -274,11 +292,12 @@ export function deptReportHTML({ sections = [], settings = {}, date } = {}) {
     const d = x.data || { weeks: {}, fin: {}, t: 0 };
     const sums = []; for (let k = 0; k < n; k++) sums.push(studentSummary(d, k));
     const att = attendanceSummary(d, n);
-    let weeks = 0; for (let w = 1; w <= WEEKS; w++) if (weekStarted(d, w, n)) weeks++;
-    const p1 = avg(sums.map((s) => s.p1)); const p2 = avg(sums.map((s) => s.p2)); const tot = avg(sums.map((s) => s.total));
-    const low = sums.filter((s) => typeof s.p1 === 'number' && s.p1 < WEEK_MAX / 2).length;
+    const cw = countedWeeks(d);
+    let weeks = 0; for (let w = 1; w <= cw; w++) if (weekStarted(d, w, n)) weeks++;
+    const form = avg(sums.map((s) => s.formative)); const tot = avg(sums.map((s) => s.total));
+    const low = sums.filter((s) => typeof s.formative === 'number' && s.formative < FORMATIVE_MAX / 2).length;
     const abs = att.reduce((a, s) => a + s.count, 0);
-    return `<tr><td class="num m">${ar(i + 1)}</td><td class="name">${esc(x.label)}</td><td class="name">${x.teacher ? esc(x.teacher) : DASH}</td><td class="num">${ar(n)}</td><td class="num">${ar(weeks)}</td><td class="num${x.pr < 30 ? ' low' : ''}">${ar(x.pr)}%</td>${numCell(p1, '', WEEK_MAX)}${numCell(p2, '', WEEK_MAX)}${numCell(tot, 'tot', TOTAL_MAX)}<td class="num${low ? ' low' : ''}">${ar(low)}</td><td class="num">${ar(abs)}</td></tr>`;
+    return `<tr><td class="num m">${ar(i + 1)}</td><td class="name">${esc(x.label)}</td><td class="name">${x.teacher ? esc(x.teacher) : DASH}</td><td class="num">${ar(n)}</td><td class="num">${ar(weeks)}</td><td class="num${x.pr < 30 ? ' low' : ''}">${ar(x.pr)}%</td>${numCell(form, '', FORMATIVE_MAX)}${numCell(tot, 'tot', TOTAL_MAX)}<td class="num${low ? ' low' : ''}">${ar(low)}</td><td class="num">${ar(abs)}</td></tr>`;
   });
   if (!rows.length) rows.push(T`<tr><td class="empty" colspan="99">لا توجد شعب بعد</td></tr>`);
   const all = sections.filter((x) => x.pr > 0);
@@ -291,7 +310,7 @@ export function deptReportHTML({ sections = [], settings = {}, date } = {}) {
   return T`<div class="report report-dept" ${dirAttr()}>
 ${headerBlock({ title: esc(tr('تقرير القسم')), subtitle: esc(tr('متابعة الرصد في كل الشعب')), classLabel: '', settings })}
 ${strip}
-<table class="r-table"><thead><tr><th class="col-m">م</th><th>الشعبة</th><th>المعلم</th><th>الطلاب</th><th>الأسابيع المرصودة</th><th>نسبة الرصد</th><th>متوسط الفترة الأولى ${of(WEEK_MAX)}</th><th>متوسط الفترة الثانية ${of(WEEK_MAX)}</th><th>متوسط المجموع ${of(TOTAL_MAX)}</th><th>دون النصف (الفترة الأولى)</th><th>مرات الغياب</th></tr></thead><tbody>${rows.join('')}</tbody></table>
+<table class="r-table"><thead><tr><th class="col-m">م</th><th>الشعبة</th><th>المعلم</th><th>الطلاب</th><th>الأسابيع المرصودة</th><th>نسبة الرصد</th><th>متوسط التقويم البنائي ${of(FORMATIVE_MAX)}</th><th>متوسط المجموع ${of(TOTAL_MAX)}</th><th>دون النصف (البنائي)</th><th>مرات الغياب</th></tr></thead><tbody>${rows.join('')}</tbody></table>
 <p class="r-legend"><span class="lg-low">ملوّن</span> = يحتاج متابعة (رصد أقل من 30% أو طلاب دون النصف)</p>
 ${footerBlock(date)}
 </div>`;
@@ -317,7 +336,7 @@ export function certificateHTML({ classLabel = '', name = '', reason = '', setti
 }
 
 export function reportTitle(kind, classLabel = '') {
-  const t = { p1: tr('كشف_الفترة_الأولى'), p2: tr('كشف_الفترة_الثانية'), final: tr('كشف_الرصد_النهائي'), all: tr('كشف_الدرجات'), attendance: tr('كشف_الحضور_والغياب'), student: tr('تقرير_طالب') }[kind] || tr('كشف');
+  const t = { p1: tr('كشف_الفترة_الأولى'), p2: tr('كشف_الفترة_الثانية'), final: tr('كشف_الرصد_النهائي'), r4060: tr('كشف_رصد_40_60'), all: tr('كشف_الدرجات_الشامل'), attendance: tr('كشف_الحضور_والغياب'), student: tr('تقرير_طالب') }[kind] || tr('كشف');
   const label = String(classLabel || '').replace(/[\\/:*?"<>|\u0000-\u001F]+/g, '').trim().replace(/\s+/g, '_');
   return label ? `${t}_${label}` : t;
 }

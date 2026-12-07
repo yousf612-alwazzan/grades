@@ -1,22 +1,33 @@
 // منطق الدرجات الصافي: بلا DOM، قابل للاستيراد من Node للاختبارات.
 import CONFIG from './config.js';
-import { T, tr, trCrit, isEn } from './i18n.js';
+import { T, tr, trCrit } from './i18n.js';
 
-export const WEEKS = CONFIG.weeks;                        // الأسابيع التي تدخل في المجموع
-// أسابيع إضافية بعدها للرصد والمتابعة (الحضور والنجوم والملاحظات) — لا تدخل في الفترات ولا المجموع
+export const WEEKS = CONFIG.weeks;                        // الحد الأدنى للأسابيع المحسوبة (١٠)
+// أسابيع بعد العاشر (١١–١٥): تدخل في الحساب إذا رُصد فيها شيء (انظر countedWeeks)
 export const EXTRA_WEEKS = CONFIG.extraWeeks || 0;
 export const ALL_WEEKS = WEEKS + EXTRA_WEEKS;
 export const isExtraWeek = (w) => Number(w) > WEEKS;
-export const ITEMS = CONFIG.criteria.length;
+export const ITEMS = CONFIG.criteria.length;              // البنود الظاهرة (٣)
 export const ITEM_MAX = CONFIG.itemMax;
 export const FIN_MAX = CONFIG.finals.map(f => f.max);
 export const MAX_STUDENTS = CONFIG.maxStudents;
 export const SLOTS_PER_STUDENT = WEEKS * ITEMS + FIN_MAX.length;
 
-const WEEK_MAX = ITEMS * ITEM_MAX;                       // 20
-const PERIOD_WEEKS = Math.ceil(WEEKS / 2);               // 5
-const FORMATIVE_MAX = WEEK_MAX * 2;                      // 40
-const TOTAL_MAX = FORMATIVE_MAX + FIN_MAX.reduce((a, b) => a + b, 0); // 100
+// المصفوفة المخزّنة لكل طالب/أسبوع: SLOTS خانات [b, t, a, p] (لا تتغير حتى لا تختلط البنود عند الأجهزة القديمة).
+// الخانة «الأدوات» محذوفة: تبقى null دائمًا ولا تُقرأ ولا تُحسب.
+export const SLOTS = CONFIG.slots || ITEMS;
+export const SLOT_OF = CONFIG.criteria.map((c, k) => (Number.isInteger(c.slot) ? c.slot : k));
+export const RETIRED_SLOTS = Array.from({ length: SLOTS }, (_, k) => k).filter(k => !SLOT_OF.includes(k));
+export const WEIGHTS = CONFIG.criteria.map(c => Number(c.weight) || ITEM_MAX);
+export const WEEK_MAX = ITEMS * ITEM_MAX;                        // ١٥
+export const FORMATIVE_MAX = WEIGHTS.reduce((a, b) => a + b, 0);  // ٤٠
+export const TOTAL_MAX = FORMATIVE_MAX + FIN_MAX.reduce((a, b) => a + b, 0); // ١٠٠
+// ترتيب البنود في التقارير الرسمية (فهارس البنود الظاهرة): السلوك، المشاركة، التطبيق
+export const REPORT_ORDER = (() => {
+  const keys = CONFIG.reportOrder || [];
+  const order = keys.map(k => CONFIG.criteria.findIndex(c => c.key === k)).filter(k => k >= 0);
+  return order.length === ITEMS ? order : CONFIG.criteria.map((_, k) => k);
+})();
 
 const isNum = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -72,17 +83,40 @@ function ensureWeek(data, week) {
   return w;
 }
 
+// ---------- خانات التخزين ----------
+// slotsFromRaw: أي مصفوفة (من التخزين أو جهاز قديم) → SLOTS خانات، الخانة المحذوفة null دائمًا
+export function slotsFromRaw(arr, clean = (v) => (isNum(v) ? v : null)) {
+  return Array.from({ length: SLOTS }, (_, k) => (RETIRED_SLOTS.includes(k) || !Array.isArray(arr) ? null : clean(arr[k])));
+}
+// البنود الظاهرة (بترتيب CONFIG.criteria) → مصفوفة التخزين
+export function slotsFromItems(items) {
+  const out = Array(SLOTS).fill(null);
+  SLOT_OF.forEach((s, k) => { out[s] = Array.isArray(items) && isNum(items[k]) ? items[k] : null; });
+  return out;
+}
+// مصفوفة التخزين → البنود الظاهرة
+export function itemsFromSlots(arr) {
+  return SLOT_OF.map(s => (Array.isArray(arr) && isNum(arr[s]) ? arr[s] : null));
+}
+/** مصفوفة التخزين الكاملة لطالب في أسبوع (الخانة المحذوفة null) — للنقل والعرض الحي */
+export function getSlots(data, week, idx) {
+  return slotsFromRaw(data?.weeks?.[week]?.s?.[idx]);
+}
+/** مصفوفة الغائب: أصفار في البنود الظاهرة، والخانة المحذوفة null */
+export const absentSlots = () => slotsFromItems(Array(ITEMS).fill(0));
+
 export function getItems(data, week, idx) {
-  const arr = data?.weeks?.[week]?.s?.[idx];
-  return Array.from({ length: ITEMS }, (_, i) => (arr && isNum(arr[i]) ? arr[i] : null));
+  return itemsFromSlots(data?.weeks?.[week]?.s?.[idx]);
 }
 
 // إدخال درجة غير صفرية لطالب مسجّل غائبًا في هذا الأسبوع يلغي علامة الغياب تلقائيًا
 // (لا يبقى «غائب» وله درجات). الصفر أو المسح (null) لا يغيّران علامة الغياب.
+// item = فهرس البند الظاهر (٠..ITEMS-1)؛ يُكتب في خانته من مصفوفة التخزين، والخانة المحذوفة تُمسح.
 export function setItem(data, week, idx, item, value) {
   const w = ensureWeek(data, week);
-  const arr = (w.s[idx] ||= Array(ITEMS).fill(null));
-  arr[item] = isNum(value) ? value : null;
+  const arr = slotsFromRaw(w.s[idx]);
+  if (item >= 0 && item < ITEMS) arr[SLOT_OF[item]] = isNum(value) ? value : null;
+  w.s[idx] = arr;
   if (isNum(value) && value !== 0 && w.abs && w.abs[idx]) {
     delete w.abs[idx];
     if (!Object.keys(w.abs).length) delete w.abs;
@@ -91,7 +125,7 @@ export function setItem(data, week, idx, item, value) {
   data.t = Date.now();
 }
 
-// absPrev: {"<idx>": [..٤ بنود]} درجات الطالب قبل تسجيله غائبًا — تعود إذا أُلغي الغياب والبنود ما زالت أصفار الغياب.
+// absPrev: {"<idx>": [خانات التخزين]} درجات الطالب قبل تسجيله غائبًا — تعود إذا أُلغي الغياب والبنود ما زالت أصفار الغياب.
 // داخلي فقط: لا يقرؤه الكشف ولا التقارير ولا العرض (يقرؤون s/abs/star بأسمائها).
 function dropAbsPrev(w, idx) {
   if (!w.absPrev) return;
@@ -100,14 +134,15 @@ function dropAbsPrev(w, idx) {
 }
 
 // ---------- الغياب ----------
-// الشكل: data.weeks["w"].abs = {"<idx>": true}. الغائب درجاته في الأسبوع أصفار (فيُعد مكتملًا ويُحسب في المجموع).
+// الشكل: data.weeks["w"].abs = {"<idx>": true}. الغائب بنوده أصفار في التخزين (للأجهزة القديمة)،
+// لكن أسبوع الغياب لا يُحسب عليه: يُستثنى من متوسطه هو فقط، ويُعد مكتملًا.
 
 export function isAbsent(data, week, idx) {
   return data?.weeks?.[week]?.abs?.[idx] === true;
 }
 
-/** on=true: علامة غياب + البنود الأربعة = ٠. on=false: تُزال العلامة، وإن كانت البنود [٠،٠،٠،٠] بالضبط تعود فارغة.
- *  ترجع البنود السابقة (للتراجع). */
+/** on=true: علامة غياب + البنود = ٠. on=false: تُزال العلامة، وإن كانت البنود أصفارًا بالضبط تعود فارغة (أو لدرجاته قبل الغياب).
+ *  ترجع البنود الظاهرة السابقة (للتراجع). */
 export function setAbsent(data, week, idx, on) {
   const prev = getItems(data, week, idx);
   const w = ensureWeek(data, week);
@@ -115,21 +150,21 @@ export function setAbsent(data, week, idx, on) {
     // نحفظ درجاته قبل الغياب (مرة واحدة) لتعود لو أُلغي الغياب
     if (!(w.abs && w.abs[idx] === true)) {
       dropAbsPrev(w, idx);
-      if (prev.some(v => v !== null)) (w.absPrev ||= {})[idx] = prev.slice();
+      if (prev.some(v => v !== null)) (w.absPrev ||= {})[idx] = slotsFromItems(prev);
     }
     w.abs ||= {};
     w.abs[idx] = true;
-    w.s[idx] = Array(ITEMS).fill(0);
+    w.s[idx] = absentSlots();
   } else {
     const was = w.abs && w.abs[idx] === true;
     if (w.abs) {
       delete w.abs[idx];
       if (!Object.keys(w.abs).length) delete w.abs;
     }
-    const stash = was && w.absPrev && Array.isArray(w.absPrev[idx]) ? w.absPrev[idx] : null;
+    const stash = was && w.absPrev && Array.isArray(w.absPrev[idx]) ? itemsFromSlots(w.absPrev[idx]) : null;
     dropAbsPrev(w, idx);
     if (prev.every(v => v === 0)) {
-      if (stash && stash.some(v => isNum(v))) w.s[idx] = Array.from({ length: ITEMS }, (_, k) => (isNum(stash[k]) ? stash[k] : null));
+      if (stash && stash.some(v => isNum(v))) w.s[idx] = slotsFromItems(stash);
       else delete w.s[idx];
     }
   }
@@ -281,6 +316,32 @@ export function setWeekMeta(data, week, field, value) {
 }
 
 // ---------- الحساب ----------
+// القواعد (قرار صاحب البرنامج 2026-12-07):
+// - البنود الثلاثة كلها من ٥. مجموع الأسبوع من ١٥.
+// - الأسابيع المحسوبة للصف = ١..max(١٠، آخر أسبوع فيه أي رصد أو غياب لأي طالب).
+// - لكل بند: متوسط درجاته على الأسابيع المحسوبة التي حضرها الطالب (الغياب يُستثنى من متوسطه هو فقط)،
+//   ثم يُحوَّل: × (الوزن ÷ ٥) — السلوك ٥، التطبيق ٢٥، المشاركة ١٠ → التقويم البنائي من ٤٠.
+// - المجموع النهائي = البنائي + المشروع الأول (١٠) + الثاني (٢٠) + العملي (٣٠) = ١٠٠.
+// - لا يُحسب البنائي (null) ما دام في الأسابيع المحسوبة بند ناقص لطالب حاضر.
+
+const weekHasRecord = (wk) => {
+  if (!wk || typeof wk !== 'object') return false;
+  if (wk.abs && Object.values(wk.abs).some(v => v === true)) return true;
+  return Object.values(wk.s || {}).some(arr => itemsFromSlots(arr).some(v => v !== null));
+};
+
+/** آخر أسبوع فيه أي رصد (درجة أو غياب) لأي طالب في الصف؛ ٠ إن لم يُرصد شيء */
+export function lastRecordedWeek(data) {
+  for (let w = ALL_WEEKS; w >= 1; w--) if (weekHasRecord(data?.weeks?.[w])) return w;
+  return 0;
+}
+
+/** عدد الأسابيع المحسوبة للصف: ١٠ على الأقل، وأكثر إذا رُصد بعد العاشر */
+export function countedWeeks(data) {
+  return Math.max(WEEKS, lastRecordedWeek(data));
+}
+
+export const isCountedWeek = (data, w) => Number(w) >= 1 && Number(w) <= countedWeeks(data);
 
 export function weekTotal(data, week, idx) {
   const items = getItems(data, week, idx);
@@ -288,45 +349,69 @@ export function weekTotal(data, week, idx) {
   return items.reduce((a, b) => a + b, 0);
 }
 
-export function periodScore(data, idx, period) {
-  const start = period === 1 ? 1 : PERIOD_WEEKS + 1;
-  const end = period === 1 ? PERIOD_WEEKS : WEEKS;
-  let sum = 0;
-  for (let w = start; w <= end; w++) {
-    const t = weekTotal(data, w, idx);
-    if (t === null) return null;
-    sum += t;
+/** متوسط كل بند (من ٥) على الأسابيع المحسوبة التي حضرها الطالب.
+ *  partial=false: null للكل إن نقص بند في أسبوع حضره. partial=true: متوسط الموجود حتى الآن.
+ *  null أيضًا لبند ليس له أي درجة (مثل طالب غاب كل الأسابيع). */
+export function criteriaAverages(data, idx, { partial = false } = {}) {
+  const cw = countedWeeks(data);
+  const sums = Array(ITEMS).fill(0), cnt = Array(ITEMS).fill(0);
+  for (let w = 1; w <= cw; w++) {
+    if (isAbsent(data, w, idx)) continue;
+    const items = getItems(data, w, idx);
+    if (!partial && items.some(v => v === null)) return Array(ITEMS).fill(null);
+    items.forEach((v, k) => { if (v !== null) { sums[k] += v; cnt[k]++; } });
   }
-  return sum / (end - start + 1);
+  return sums.map((x, k) => (cnt[k] ? x / cnt[k] : null));
 }
 
-export function formative(data, idx) {
-  const p1 = periodScore(data, idx, 1), p2 = periodScore(data, idx, 2);
-  return p1 === null || p2 === null ? null : p1 + p2;
+/** البنود بعد التحويل: السلوك من ٥، التطبيق من ٢٥، المشاركة من ١٠ (مقرّبة لمنزلتين) */
+export function convertedCriteria(data, idx, opts) {
+  return criteriaAverages(data, idx, opts).map((a, k) => (a === null ? null : round2(a * WEIGHTS[k] / ITEM_MAX)));
+}
+
+/** التقويم البنائي من ٤٠ = مجموع البنود المحوّلة (null إن لم يكتمل) */
+export function formative(data, idx, opts) {
+  const c = convertedCriteria(data, idx, opts);
+  return c.some(v => v === null) ? null : round2(c.reduce((a, b) => a + b, 0));
+}
+
+/** مجموع المشاريع والعملي من ٦٠ (null إن نقص أحدها) */
+export function finalsSum(data, idx) {
+  const fin = getFin(data, idx);
+  return fin.some(v => v === null) ? null : round2(fin.reduce((a, b) => a + b, 0));
 }
 
 export function finalTotal(data, idx) {
   const f = formative(data, idx);
-  const fin = getFin(data, idx);
-  if (f === null || fin.some(v => v === null)) return null;
-  return fin.reduce((a, b) => a + b, f);
+  const s = finalsSum(data, idx);
+  return f === null || s === null ? null : round2(f + s);
 }
 
 export function studentSummary(data, idx) {
+  const cw = countedWeeks(data);
   const weeks = [];
-  for (let w = 1; w <= WEEKS; w++) weeks.push(weekTotal(data, w, idx));
+  let absent = 0;
+  for (let w = 1; w <= cw; w++) {
+    weeks.push(weekTotal(data, w, idx));
+    if (isAbsent(data, w, idx)) absent++;
+  }
+  const crit = criteriaAverages(data, idx);
+  const conv = crit.map((a, k) => (a === null ? null : round2(a * WEIGHTS[k] / ITEM_MAX)));
+  const form = conv.some(v => v === null) ? null : round2(conv.reduce((a, b) => a + b, 0));
+  const fin = getFin(data, idx);
+  const finSum = fin.some(v => v === null) ? null : round2(fin.reduce((a, b) => a + b, 0));
   return {
-    weeks,
-    p1: periodScore(data, idx, 1),
-    p2: periodScore(data, idx, 2),
-    formative: formative(data, idx),
-    fin: getFin(data, idx),
-    total: finalTotal(data, idx),
+    cw, weeks, absent,
+    crit, conv,
+    formative: form,
+    fin, finSum,
+    total: form === null || finSum === null ? null : round2(form + finSum),
   };
 }
 
+/** مكتمل في هذا الأسبوع: غائب، أو له درجة في كل البنود الظاهرة */
 export function studentComplete(data, week, idx) {
-  return getItems(data, week, idx).every(v => v !== null);
+  return isAbsent(data, week, idx) || getItems(data, week, idx).every(v => v !== null);
 }
 
 export function weekRemaining(data, week, n) {
@@ -346,34 +431,66 @@ export function finalsRemaining(data, n) {
 }
 
 export function firstIncompleteWeek(data, n) {
-  for (let w = 1; w <= WEEKS; w++) if (!weekComplete(data, w, n)) return w;
+  const cw = countedWeeks(data);
+  for (let w = 1; w <= cw; w++) if (!weekComplete(data, w, n)) return w;
   return 'fin';
 }
 
+/** ما ينقص قبل التقرير الرسمي/النهائي:
+ *  weeks: [{week, students:[{idx, items:[فهارس البنود الناقصة]}]}] للأسابيع المحسوبة (طالب حاضر بلا درجة في بند)
+ *  fin:   [{idx, items:[فهارس المشاريع/العملي الناقصة]}]
+ *  count: عدد الخانات الناقصة كلها (٠ = جاهز للتصدير) */
+export function missingForOfficial(data, n) {
+  const cw = countedWeeks(data);
+  const weeks = [];
+  let count = 0;
+  for (let w = 1; w <= cw; w++) {
+    const students = [];
+    for (let i = 0; i < n; i++) {
+      if (isAbsent(data, w, i)) continue;
+      const items = getItems(data, w, i).map((v, k) => (v === null ? k : -1)).filter(k => k >= 0);
+      if (items.length) { students.push({ idx: i, items }); count += items.length; }
+    }
+    if (students.length) weeks.push({ week: w, students });
+  }
+  const fin = [];
+  for (let i = 0; i < n; i++) {
+    const items = getFin(data, i).map((v, k) => (v === null ? k : -1)).filter(k => k >= 0);
+    if (items.length) { fin.push({ idx: i, items }); count += items.length; }
+  }
+  return { cw, weeks, fin, count };
+}
+
+export const officialReady = (data, n) => n > 0 && missingForOfficial(data, n).count === 0;
+
 export function progress(data, n) {
+  const cw = countedWeeks(data);
   let filled = 0;
   for (let i = 0; i < n; i++) {
-    for (let w = 1; w <= WEEKS; w++) filled += getItems(data, w, i).filter(v => v !== null).length;
+    for (let w = 1; w <= cw; w++) filled += getItems(data, w, i).filter(v => v !== null).length;
     filled += getFin(data, i).filter(v => v !== null).length;
   }
-  const total = n * SLOTS_PER_STUDENT;
+  const total = n * (cw * ITEMS + FIN_MAX.length);
   return { filled, total, ratio: total ? filled / total : 0 };
 }
 
 export function studentCardText({ name, classLabel, subject, teacher, data, idx }) {
   const s = studentSummary(data, idx);
   const weekParts = [];
-  // الغائب درجته صفر — نوضّح أنه غياب حتى لا يُفهم الصفر تقصيرًا
+  // الغائب لا يُحسب عليه الأسبوع — نكتب «غائب» بدل الصفر
   s.weeks.forEach((t, i) => {
+    if (isAbsent(data, i + 1, idx)) { weekParts.push(T`أسبوع ${toArabicDigits(i + 1)}: غائب`); return; }
     if (t === null) return;
-    weekParts.push(isAbsent(data, i + 1, idx) ? T`أسبوع ${toArabicDigits(i + 1)}: ${fmt(t)} (غائب)` : T`أسبوع ${toArabicDigits(i + 1)}: ${fmt(t)}`);
+    weekParts.push(T`أسبوع ${toArabicDigits(i + 1)}: ${fmt(t)}`);
   });
   const of = m => T`من ${toArabicDigits(m)}`;
+  const crit = REPORT_ORDER.map(k => `${trCrit(CONFIG.criteria[k].label)}: ${fmt(s.conv[k])} ${of(WEIGHTS[k])}`)
+    .concat(T`التقويم البنائي: ${fmt(s.formative)} ${of(FORMATIVE_MAX)}`).join(' / ');
   const lines = [
     T`الطالب: ${name}`,
     subject ? T`الصف: ${classLabel} · ${subject}` : T`الصف: ${classLabel}`,
     T`درجات الأسابيع (${of(WEEK_MAX)}): ${weekParts.length ? weekParts.join(tr('، ')) : tr('لا توجد بعد')}`,
-    T`الفترة الأولى: ${fmt(s.p1)} ${of(WEEK_MAX)} / الفترة الثانية: ${fmt(s.p2)} ${of(WEEK_MAX)} / التقويم البنائي: ${fmt(s.formative)} ${of(FORMATIVE_MAX)}`,
+    crit,
     CONFIG.finals.map((f, i) => `${trCrit(f.label)}: ${fmt(s.fin[i])} ${of(f.max)}`).join(' / '),
     s.total === null ? tr('المجموع النهائي: لم يكتمل بعد') : T`المجموع النهائي: ${fmt(s.total)} ${of(TOTAL_MAX)}`,
   ];
@@ -522,14 +639,14 @@ export function remapData(data, from) {
     const s = {};
     from.forEach((old, i) => {
       const arr = old == null ? null : w?.s?.[old];
-      if (arr) s[i] = arr.slice();
+      if (arr) s[i] = slotsFromRaw(arr);
     });
     out.weeks[wk] = { date: w?.date || '', lesson: w?.lesson || '', s };
     const abs = {};
     from.forEach((old, i) => { if (old != null && w?.abs?.[old] === true) abs[i] = true; });
     if (Object.keys(abs).length) out.weeks[wk].abs = abs;
     const absPrev = {};
-    from.forEach((old, i) => { if (old != null && abs[i] && Array.isArray(w?.absPrev?.[old])) absPrev[i] = w.absPrev[old].slice(); });
+    from.forEach((old, i) => { if (old != null && abs[i] && Array.isArray(w?.absPrev?.[old])) absPrev[i] = slotsFromRaw(w.absPrev[old]); });
     if (Object.keys(absPrev).length) out.weeks[wk].absPrev = absPrev;
     const star = {};
     from.forEach((old, i) => { if (old != null && w?.star?.[old] === true) star[i] = true; });
