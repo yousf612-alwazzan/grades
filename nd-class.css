@@ -1,0 +1,228 @@
+/* ===== التصميم الجديد — شاشة الصف وبطاقة الطالب على الكمبيوتر (html.nd، ‎≥900px) =====
+   رأس: الاسم والعدد + عنوان الدرس (اختياري) والإحصاءات، والأسابيع في الجهة المقابلة.
+   شريط أدوات زجاجي ملتصق بالجدول: تعبئة سريعة ▾، عشوائي، اعرض للطلاب، تراجع، المزيد ▾، والبحث وبداخله الفلتر.
+   القاعدة: لا أزرق — المختار أسود (فاتح) / أبيض (داكن)، والفلتر بالأصفر، والحالات أخضر/برتقالي/أحمر. */
+
+html.nd {
+  --ndc-glass-menu: rgba(255, 255, 255, .80);
+  --ndc-filter-bg: linear-gradient(135deg, #f2c063, #e6a53a); --ndc-filter-ink: #2a1d05; --ndc-filter-soft: rgba(230, 165, 58, .16);
+  --ndc-tip-bg: #1c2033; --ndc-tip-ink: #fff; --ndc-tip-edge: transparent;
+  --ndc-row-hover: rgba(238, 240, 246, .55);
+}
+@media (prefers-color-scheme: dark) {
+  html.nd:not([data-theme="light"]) {
+    --ndc-glass-menu: rgba(27, 34, 48, .94);
+    --ndc-filter-bg: #f0c064; --ndc-filter-ink: #2a2006; --ndc-filter-soft: rgba(240, 192, 100, .18);
+    --ndc-tip-bg: #2a3447; --ndc-tip-ink: #f2f5f9; --ndc-tip-edge: rgba(255, 255, 255, .10);
+    --ndc-row-hover: rgba(33, 41, 57, .55);
+  }
+}
+html.nd[data-theme="dark"] {
+  --ndc-glass-menu: rgba(27, 34, 48, .94);
+  --ndc-filter-bg: #f0c064; --ndc-filter-ink: #2a2006; --ndc-filter-soft: rgba(240, 192, 100, .18);
+  --ndc-tip-bg: #2a3447; --ndc-tip-ink: #f2f5f9; --ndc-tip-edge: rgba(255, 255, 255, .10);
+  --ndc-row-hover: rgba(33, 41, 57, .55);
+}
+
+@media (min-width: 900px) {
+  /* ---------- الإطار: الصفحة بطول الشاشة، والجدول وحده يتمرّر ---------- */
+  html.nd .main.desk-class > .screen-enter { width: 100%; max-width: 1184px; margin-inline: auto; padding: 22px 32px 0; }
+  html.nd .ndc-head { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 14px; }
+  html.nd .ndc-back { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; justify-content: center; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in srgb, var(--card) 80%, transparent); color: var(--text); }
+  html.nd .ndc-back svg.i { width: 20px; height: 20px; }
+  html.nd .ndc-ttl { flex: 1 1 300px; min-width: 0; }
+  html.nd .ndc-ttl h1 { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  html.nd .ndc-ttl h1 .cnt { font-size: 14px; font-weight: 400; color: var(--muted); margin-inline-start: 6px; }
+  html.nd .ndc-sub { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 14px; color: var(--muted); white-space: nowrap; }
+  html.nd .ndc-sub [data-save-state], html.nd .ndc-sub .cloud-chip { margin-inline-start: 6px; font-size: 12.5px; }
+  html.nd .ndc-stats { flex: none; display: inline-flex; align-items: baseline; gap: 6px; }
+  html.nd .ndc-stats b { color: var(--text); font-weight: 700; }
+  html.nd .ndc-stats .sep { color: var(--faint); }
+  html.nd .ndc-ltw { flex: 0 1 auto; min-width: 0; display: flex; }
+  html.nd .nd-lt { border: 0; background: none; padding: 12px 0; margin: -12px 0; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: inherit; font-weight: 600; font-size: 14px; text-align: start; cursor: pointer; }
+  html.nd .nd-lt:hover { color: var(--warm); }
+  html.nd .nd-lt.empty { color: var(--muted); font-weight: 400; text-decoration: underline dashed; text-decoration-color: var(--faint); text-underline-offset: 5px; }
+  html.nd .nd-lt.empty:hover { color: var(--warm); text-decoration-color: currentColor; }
+  /* أثناء كتابة العنوان: الإحصاءات تختفي مؤقتًا ليأخذ الحقل مساحته */
+  html.nd .ndc-sub:has(.nd-lt-in) .ndc-stats { display: none; }
+  html.nd .ndc-ltw:has(.nd-lt-in) { flex: 1 1 auto; }
+  html.nd .nd-lt-in { width: 280px; max-width: 100%; height: 32px; margin: -6px 0; padding: 0 10px; border-radius: 9px; border: 1.5px solid var(--primary); background: var(--cell-bg); color: var(--text); font: inherit; font-size: 14px; outline: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent); }
+
+  /* ---------- الأسابيع ---------- */
+  html.nd .nd-weeks { flex: none; margin-inline-start: auto; display: flex; align-items: center; gap: 4px; }
+  html.nd .nd-wk { width: 40px; height: 44px; padding: 0; border-radius: 11px; border: 1px solid var(--border); background: color-mix(in srgb, var(--card) 85%, transparent); color: var(--text); font: inherit; font-weight: 600; font-size: 15px; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+  html.nd .nd-wk:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--line-strong)); }
+  html.nd .nd-wk.done { background: var(--success-soft); color: var(--success); border-color: transparent; }
+  html.nd .nd-wk.part { background: var(--warning-soft); color: var(--warning); border-color: transparent; }
+  html.nd .nd-wk.extra { border-style: dashed; border-color: var(--line-strong); }
+  html.nd .nd-wk.extra:not(.done):not(.part) { color: var(--muted); }
+  html.nd .nd-wk.on { background: var(--grad-primary) border-box; color: var(--primary-ink); border: 1px solid transparent; box-shadow: var(--glow); }
+  html.nd .nd-wk.wide { width: auto; padding: 0 12px; white-space: nowrap; }
+  html.nd .nd-wk .caret { font-size: 11px; }
+  html.nd .nd-wsep { width: 1px; height: 24px; background: var(--border); margin: 0 3px; }
+
+  /* ---------- القوائم المنسدلة (زجاج) ---------- */
+  html.nd .nd-mwrap { position: relative; flex: none; }
+  html.nd .nd-pop { position: absolute; top: calc(100% + 6px); inset-inline-end: 0; z-index: 30; display: none; padding: 6px; background: var(--ndc-glass-menu); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow-lg); color: var(--text); text-align: start; }
+  html.nd .nd-pop.open { display: block; animation: ndc-pop .14s ease-out; }
+  @keyframes ndc-pop { from { opacity: 0; transform: translateY(-4px); } }
+  html.nd .nd-wmenu.open { display: flex; align-items: center; gap: 6px; padding: 8px; border-radius: 14px; }
+  html.nd .nd-wmenu .cap { font-size: 12.5px; color: var(--muted); padding-inline: 4px; white-space: nowrap; }
+  html.nd .nd-menu { width: 260px; }
+  html.nd .nd-qmenu { inset-inline-end: auto; inset-inline-start: 0; width: 290px; }
+  html.nd .nd-pop .ttl { font-size: 12.5px; color: var(--muted); padding: 6px 12px 4px; }
+  html.nd .nd-pop hr { border: 0; border-top: 1px solid var(--border); margin: 6px; }
+  html.nd .nd-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; background: none; border-radius: 10px; color: var(--text); font: inherit; font-weight: 600; font-size: 14.5px; text-align: start; cursor: pointer; }
+  html.nd .nd-menu button svg.i { width: 18px; height: 18px; color: var(--muted); flex: none; }
+  html.nd .nd-menu button:hover, html.nd .nd-menu button:focus-visible { background: color-mix(in srgb, var(--chip) 85%, transparent); }
+  html.nd .nd-pop .lbl { flex: 1; min-width: 0; }
+  html.nd .nd-pop small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); line-height: 1.5; }
+  html.nd .nd-menu .danger, html.nd .nd-menu .danger svg.i { color: var(--error); }
+  html.nd .nd-menu .danger small { color: inherit; opacity: .9; }
+
+  /* ---------- شريط الأدوات: زجاج ملتصق بأعلى الجدول ---------- */
+  html.nd .ndc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  html.nd .ndc-tb { flex: none; position: relative; z-index: 5; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px; border: 1px solid var(--border); border-bottom: 0; border-radius: 20px 20px 0 0; }
+  html.nd .ndc-tb::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: linear-gradient(180deg, var(--glass-strong), var(--glass)); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); }
+  html.nd .ndc-tb .btn { min-height: 44px; height: 44px; padding: 0 16px; gap: 8px; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in srgb, var(--card) 70%, transparent); color: var(--text); font-weight: 600; font-size: 15px; box-shadow: none; white-space: nowrap; }
+  html.nd .ndc-tb .btn:hover { border-color: color-mix(in srgb, var(--primary) 40%, var(--line-strong)); filter: none; }
+  html.nd .ndc-tb .btn svg.i { width: 20px; height: 20px; }
+  html.nd .ndc-tb .btn:disabled { opacity: .45; }
+  html.nd .ndc-tb .btn.nd-qf { background: linear-gradient(135deg, var(--success-soft), color-mix(in srgb, var(--success-soft) 62%, var(--card))) border-box; color: var(--success); border-color: color-mix(in srgb, var(--success) 18%, transparent); }
+  html.nd .ndc-tb .btn.nd-qf:hover { border-color: color-mix(in srgb, var(--success) 45%, transparent); }
+  html.nd .ndc-tb .btn .caret { font-size: 11px; margin-inline-start: -2px; }
+  html.nd .ndc-tb .btn[aria-expanded="true"] { border-color: color-mix(in srgb, var(--primary) 55%, var(--line-strong)); }
+
+  /* البحث وبداخله زر الفلتر */
+  html.nd .ndc-search { margin-inline-start: auto; flex: 0 1 300px; min-width: 220px; position: relative; display: flex; align-items: center; gap: 8px; height: 44px; padding-inline: 14px 4px; border-radius: 12px; background: color-mix(in srgb, var(--chip) 85%, transparent); border: 1px solid transparent; color: var(--muted); transition: border-color .15s, box-shadow .15s; }
+  html.nd .ndc-search:focus-within { border-color: color-mix(in srgb, var(--primary) 55%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent); }
+  html.nd .ndc-search svg.i { position: static; transform: none; pointer-events: auto; }
+  html.nd .ndc-search > svg.i { flex: none; width: 19px; height: 19px; color: var(--muted); pointer-events: none; }
+  html.nd .ndc-search .input { flex: 1; min-width: 0; width: 100%; min-height: 0; height: 40px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--text); font-size: 15px; outline: 0; }
+  html.nd .ndc-search .input:focus { box-shadow: none; }
+  html.nd .ndc-search .input::placeholder { color: var(--muted); opacity: 1; }
+  html.nd .ndc-search .input::-webkit-search-cancel-button { display: none; }
+  html.nd .ndc-search .vsep { flex: none; width: 1px; height: 22px; background: var(--line-strong); }
+  html.nd .nd-fbtn { display: grid; place-items: center; width: 40px; height: 36px; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer; }
+  html.nd .nd-fbtn:hover { background: var(--card); color: var(--text); }
+  html.nd .nd-fbtn.on { background: var(--ndc-filter-bg); color: var(--ndc-filter-ink); box-shadow: var(--glow); }
+  html.nd .nd-fbtn svg.i { width: 19px; height: 19px; }
+  html.nd .nd-fpill { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px 0 10px; border-radius: 999px; border: 0; background: var(--ndc-filter-soft); color: var(--warm); font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+  html.nd .nd-fpill svg.i { width: 14px; height: 14px; }
+  html.nd .nd-fpill:hover { filter: brightness(.97); }
+  html.nd .nd-fmenu { width: 330px; }
+  html.nd .fopt { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 12px; border: 0; background: none; border-radius: 10px; color: var(--text); font: inherit; font-weight: 600; font-size: 14.5px; text-align: start; cursor: pointer; }
+  html.nd .fopt:hover { background: color-mix(in srgb, var(--chip) 85%, transparent); }
+  html.nd .fopt svg.i { width: 17px; height: 17px; flex: none; }
+  html.nd .fopt.f-star svg.i { color: var(--star); fill: currentColor; }
+  html.nd .fopt .fc-n { font-size: 13px; font-weight: 700; color: var(--muted); min-width: 24px; text-align: center; }
+  html.nd .fopt.f-low .fc-n { color: var(--warning); } html.nd .fopt.f-full .fc-n { color: var(--success); } html.nd .fopt.f-absent .fc-n { color: var(--error); }
+  html.nd .fopt[aria-checked="true"] { background: var(--sel-bg); color: var(--sel-ink); }
+  html.nd .fopt[aria-checked="true"] .fc-n, html.nd .fopt[aria-checked="true"] small { color: inherit; }
+  html.nd .nd-fmenu .fres { display: grid; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+  html.nd .nd-fmenu .fscope { display: flex; margin: 2px 6px; }
+  html.nd .nd-fmenu .fscope button { flex: 1; min-height: 40px; }
+
+  /* ---------- الجدول ---------- */
+  html.nd .ndc-table { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; position: relative; z-index: 1; background: var(--card); border: 1px solid var(--border); border-radius: 0 0 20px 20px; box-shadow: var(--shadow); overflow: hidden; }
+  html.nd .ndc-table .stu-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  html.nd .ndc-table .grid-wrap { flex: 1; min-height: 0; max-height: none; overflow: auto; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  html.nd table.nd-grid { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 15px; }
+  html.nd table.nd-grid thead th { position: sticky; top: 0; z-index: 2; background: var(--card); padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: center; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--muted); }
+  html.nd table.nd-grid th small { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
+  html.nd table.nd-grid td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: center; white-space: nowrap; background: none; transition: background .12s; }
+  html.nd table.nd-grid tbody tr:last-child td { border-bottom: 0; }
+  html.nd table.nd-grid tbody tr:hover td { background: var(--ndc-row-hover); }
+  html.nd table.nd-grid th.name, html.nd table.nd-grid td.name { position: static; text-align: start; padding-inline-start: 18px; min-width: 170px; white-space: normal; background: none; }
+  html.nd table.nd-grid thead th.name { background: var(--card); }
+  html.nd table.nd-grid .idx { width: 44px; color: var(--muted); padding-inline: 12px 4px; }
+  html.nd table.nd-grid .stu-name { min-height: 40px; padding: 4px 0; font-size: 15.5px; font-weight: 600; color: var(--text); }
+  html.nd table.nd-grid .stu-name:hover { color: var(--warm); text-decoration: underline; text-underline-offset: 4px; }
+  html.nd table.nd-grid .score-input { width: 58px; min-width: 58px; max-width: 58px; height: 44px; min-height: 44px; padding: 0; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--cell-bg); box-shadow: none; text-align: center; font-weight: 600; font-size: 16px; color: var(--text); transition: border-color .12s, box-shadow .12s, opacity .12s; }
+  html.nd table.nd-grid .score-input:focus { outline: 0; border: 2px solid var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent); }
+  html.nd table.nd-grid .score-input::placeholder { color: var(--faint); opacity: 1; font-weight: 400; }
+  html.nd table.nd-grid .score-input.bad { border-color: var(--error); background: var(--error-soft); }
+  html.nd table.nd-grid .cell-err { display: block; font-size: 11.5px; }
+  html.nd table.nd-grid .cell-err:empty { display: none; }
+  html.nd table.nd-grid td.total { min-width: 64px; font-weight: 700; }
+  html.nd table.nd-grid td.total .tot-v { display: inline-block; min-width: 30px; }
+  html.nd table.nd-grid td.total.full { color: var(--success); }
+  html.nd table.nd-grid tr:not(.complete):not(.absent) td.total .tot-v { color: var(--muted); }
+  html.nd table.nd-fin td.total { color: var(--muted); }
+  html.nd table.nd-fin td.total.full { color: var(--success); }
+  html.nd table.nd-fin td.muted-v { color: var(--muted); }
+  /* «كامل» للصف: يظهر عند التأشير على الصف أو التركيز فيه (والمفتاح «ك» يعمل دائمًا) */
+  html.nd table.nd-grid .btn-full { min-height: 32px; height: 32px; padding: 0 8px; margin-inline-start: 4px; gap: 3px; border-radius: 9px; font-size: 13px; font-weight: 700; opacity: 0; transition: opacity .12s; vertical-align: middle; }
+  html.nd table.nd-grid .btn-full svg.i { width: 15px; height: 15px; }
+  html.nd table.nd-grid tr:hover .btn-full, html.nd table.nd-grid tr:focus-within .btn-full, html.nd table.nd-grid .btn-full:focus-visible { opacity: 1; }
+  html.nd table.nd-grid tr.complete .btn-full, html.nd table.nd-grid tr.absent .btn-full { visibility: hidden; }
+  @media (hover: none) { html.nd table.nd-grid .btn-full { opacity: 1; } } /* شاشات اللمس (آيباد): بلا تأشير */
+  html.nd table.nd-grid .abs-btn { width: 76px; min-width: 76px; min-height: 38px; height: 38px; padding: 0; border: 0; border-radius: 10px; background: var(--success-soft); color: var(--success); box-shadow: none; font-weight: 600; font-size: 14px; }
+  html.nd table.nd-grid .abs-btn:hover { filter: brightness(.97); }
+  html.nd table.nd-grid .abs-btn.on { background: var(--error-soft); color: var(--error); box-shadow: none; }
+  html.nd table.nd-grid .star-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border: 0; border-radius: 12px; background: none; box-shadow: none; color: var(--faint); transition: color .15s, transform .15s; }
+  html.nd table.nd-grid .star-btn svg.i { width: 21px; height: 21px; fill: currentColor; }
+  html.nd table.nd-grid .star-btn:hover { transform: scale(1.12); color: color-mix(in srgb, var(--star) 55%, var(--faint)); }
+  html.nd table.nd-grid .star-btn.on { color: var(--star); background: none; box-shadow: none; filter: drop-shadow(0 0 7px color-mix(in srgb, var(--star) 50%, transparent)); }
+  /* الغائب: خاناته مخفية (تظهر إن وصلها المؤشر)، واسمه بالأحمر */
+  html.nd table.nd-grid tr.absent .score-input { opacity: 0; }
+  html.nd table.nd-grid tr.absent .score-input:focus { opacity: 1; }
+  html.nd table.nd-grid tr.absent .stu-name { color: var(--error); }
+  html.nd table.nd-grid tr.flash td { animation: ndc-flash 1.2s ease-out; }
+  @keyframes ndc-flash { from { background: var(--sel-bg); } }
+  html.nd .nd-empty { text-align: center; padding: 28px; margin: 0; }
+  @media (prefers-reduced-motion: reduce) { html.nd table.nd-grid .star-btn:hover { transform: none; } html.nd .nd-pop.open { animation: none; } }
+
+  /* سطر الاختصارات تحت الجدول */
+  html.nd .ndc-keys { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px; margin: 10px 0 12px; font-size: 13px; color: var(--muted); }
+  html.nd .ndc-keys kbd { font-family: inherit; background: var(--card); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; padding: 0 7px; margin-inline-end: 3px; font-size: 12px; color: var(--text); }
+
+  /* علامة «!» للشرح: بلا إطار، والشرح يطلع عند التأشير أو التركيز */
+  html.nd .nd-tip { position: relative; display: inline-block; width: 16px; text-align: center; color: var(--muted); font-weight: 700; font-size: 13px; line-height: 1; cursor: help; margin-inline-start: 3px; vertical-align: 2px; }
+  html.nd .nd-tip:hover, html.nd .nd-tip:focus { color: var(--warm); outline: 0; }
+  html.nd .nd-tip:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
+  html.nd .nd-tip::after { content: attr(data-tip); position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); width: max-content; max-width: 260px; padding: 8px 12px; border-radius: 10px; background: var(--ndc-tip-bg); color: var(--ndc-tip-ink); border: 1px solid var(--ndc-tip-edge); font-size: 13px; font-weight: 400; line-height: 1.6; text-align: start; white-space: normal; box-shadow: var(--shadow-lg); pointer-events: none; z-index: 60; display: none; }
+  html.nd .nd-tip:hover::after, html.nd .nd-tip:focus::after { display: block; }
+  html.nd .nd-weeks .nd-tip::after, html.nd th.st .nd-tip::after, html.nd th.att .nd-tip::after { left: auto; right: auto; inset-inline-end: 0; transform: none; }
+  html.nd .ndc-ttl .nd-tip::after { left: auto; right: auto; inset-inline-start: 0; transform: none; }
+
+  /* ---------- بطاقة الطالب: نافذة زجاجية في الوسط ---------- */
+  html.nd .sheet.nd-stu { width: min(560px, 92vw); max-width: 560px; max-height: 88vh; padding: 26px 28px; border-radius: 28px; background: linear-gradient(160deg, var(--glass-strong), var(--glass)); -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6); border: 1px solid var(--glass-edge); box-shadow: var(--shadow-lg); color: var(--text); }
+  html.nd .sheet.nd-stu::before { display: none; }
+  html.nd .sheet.nd-stu > .sheet-x { top: 26px; inset-inline-end: 28px; width: 44px; height: 44px; border-radius: 50%; background: color-mix(in srgb, var(--chip) 85%, transparent); color: var(--text); }
+  html.nd .sheet.nd-stu > .sheet-x:hover { color: var(--error); }
+  html.nd .nds-top { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; padding-inline-end: 56px; min-height: 52px; }
+  html.nd .nds-av { flex: none; width: 52px; height: 52px; border-radius: 50%; background: var(--grad-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 18%, transparent); color: var(--primary); display: grid; place-items: center; font-weight: 700; font-size: 18px; }
+  html.nd .nds-who { min-width: 0; }
+  html.nd .sheet.nd-stu .nds-who h2 { margin: 0; padding: 0; font-size: 20px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+  html.nd .nds-who .muted { font-size: 14px; color: var(--muted); }
+  html.nd .nds-total { display: grid; justify-items: center; gap: 2px; padding: 14px; border-radius: 18px; text-align: center; background: linear-gradient(135deg, var(--success-soft), color-mix(in srgb, var(--success-soft) 60%, var(--card))); border: 1px solid color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); font-size: 14.5px; }
+  html.nd .nds-total b { font-size: 34px; line-height: 1.2; }
+  html.nd .nds-total b small { font-size: 16px; font-weight: 600; }
+  html.nd .nds-total.pend { background: color-mix(in srgb, var(--chip) 80%, transparent); border-color: var(--border); color: var(--muted); }
+  html.nd .nds-total .pend-t { font-size: 20px; color: var(--text); }
+  html.nd .nds-trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0 18px; }
+  html.nd .nds-trio > div { background: color-mix(in srgb, var(--chip) 80%, transparent); border-radius: 14px; text-align: center; padding: 10px; font-size: 13px; color: var(--muted); }
+  html.nd .nds-trio b { display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 20px; color: var(--text); }
+  html.nd .nds-star { display: inline-grid; color: var(--star); }
+  html.nd .nds-star svg.i { width: 20px; height: 20px; fill: currentColor; }
+  html.nd .sheet.nd-stu .prow { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+  html.nd .sheet.nd-stu .prow small { font-size: 12px; }
+  html.nd .sheet.nd-stu .bar { height: 7px; border-radius: 4px; background: var(--chip); overflow: hidden; margin: 4px 0 14px; }
+  html.nd .sheet.nd-stu .bar > span { display: block; height: 100%; border-radius: 4px; background: var(--bar-fill); }
+  html.nd .sheet.nd-stu .bar.ok > span { background: var(--success); }
+  html.nd .nds-acts { display: flex; gap: 8px; margin-top: 8px; }
+  html.nd .nds-acts .btn { flex: 1; min-height: 44px; height: auto; padding: 6px 10px; justify-content: center; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in srgb, var(--card) 75%, transparent); color: var(--text); font-weight: 600; box-shadow: none; white-space: normal; line-height: 1.3; }
+  html.nd .nds-acts .btn:hover { border-color: color-mix(in srgb, var(--primary) 40%, var(--line-strong)); filter: none; }
+}
+
+/* شاشات الكمبيوتر الأصغر: الأزرار أضيق والبحث يتمدد في السطر */
+@media (min-width: 900px) and (max-width: 1279px) {
+  html.nd .main.desk-class > .screen-enter { padding-inline: 20px; }
+  html.nd .ndc-tb .btn { padding: 0 12px; }
+  html.nd .ndc-search { flex: 1 1 170px; min-width: 170px; }
+  html.nd .ndc-tb > .nd-tip { display: none; }
+  html.nd table.nd-grid td, html.nd table.nd-grid th { padding-inline: 5px; }
+  html.nd table.nd-grid .score-input { width: 52px; min-width: 52px; max-width: 52px; }
+  html.nd table.nd-grid th.name, html.nd table.nd-grid td.name { min-width: 140px; padding-inline-start: 12px; }
+}

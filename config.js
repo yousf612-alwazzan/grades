@@ -4,7 +4,7 @@
 
 export const CONFIG = {
   appName: 'متابعة الدرجات',
-  version: '2.31.1',
+  version: '2.32.0',
   releaseDate: '2026-12-07',
 
   // قواعد الدرجات
@@ -38,6 +38,8 @@ export const CONFIG = {
   viewUrl: 'https://mtaba.pages.dev/view.html',
   // رابط التطبيق الحالي. الرابط القديم (فيه اسم صاحب التطبيق) يبقى فترة ويعرض رسالة «انتقلنا» إليه
   siteUrl: 'https://mtaba.pages.dev/',
+  // التصميم الجديد للجوال: false = الجوال على الشكل الحالي (الكمبيوتر على الجديد دائمًا). غيّرها true لما نعتمده
+  newPhoneDesign: false,
   oldHosts: ['yousf612-alwazzan.github.io'],
   // خادم المزامنة المشفّرة (نسخة الآيفون والموقع فقط — أندرويد لا يستعمله). فارغ = بلا حسابات.
   cloudUrl: 'https://grades-sync.grades-sync.workers.dev',

@@ -928,3 +928,18 @@ body.auth { overflow: hidden; }
 .lg-note { display: flex; gap: 8px; align-items: baseline; margin: 10px 0 0; padding-top: 14px; border-top: 1px solid var(--lg-line); font-size: 13px; line-height: 1.75; color: var(--lg-muted); }
 .lg-bang { flex: none; color: var(--lg-warn); font-weight: 800; }
 @media (max-height: 760px) { .vlogin { place-items: start center; } }
+/* شاشة ضيقة (جوال/نافذة صغيرة/آيباد عمودي): أيقونات أصغر وأقل وأخف حتى لا تتزاحم مع بطاقة الدخول */
+@media (max-width: 760px) {
+  .vlogin { padding: 76px 14px 24px; place-items: start center; }
+  .vlogin .decor svg { --amp: .7; opacity: calc(var(--lg-decor-op) * .7); }
+  .vlogin .d1 { width: 130px; height: 130px; top: 2%; inset-inline-start: -4%; }
+  .vlogin .d3 { width: 150px; height: 150px; bottom: 2%; inset-inline-end: -6%; }
+  .vlogin .d5 { width: 110px; height: 110px; bottom: 16%; inset-inline-start: -2%; }
+  .vlogin .d2, .vlogin .d4 { display: none; }
+  .lg-card { padding: 26px 20px 20px; border-radius: 24px; -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); }
+  .lg-top { top: 14px; inset-inline-end: 14px; }
+}
+/* البطاقة لا تتجاوز عرض الشاشة (عمود الشبكة يتقلص) */
+.vlogin { grid-template-columns: minmax(0, 1fr); }
+.lg-card { justify-self: center; max-width: 100%; }
+html:has(body.auth), body.auth { overflow: hidden; }

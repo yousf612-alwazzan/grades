@@ -126,6 +126,28 @@ const NATIVE_GATE = CLOUD_ON && platform.isNative && !(typeof window !== 'undefi
 const IOS_WEB = CLOUD_ON && !platform.isNative && platform.isPhone && !(typeof window !== 'undefined' && window.__gfuNoGate);
 // DESK_WEB = كمبيوتر فقط: صفحة الربط (QR) وجلسة مؤقتة
 const DESK_WEB = CLOUD_ON && !platform.isPhone;
+// ===== التصميم الجديد =====
+// nd = الألوان والخلفية والقائمة الجديدة: على الكمبيوتر الآن. nd-m = شكل الجوال الجديد: مقفل حتى نعتمده
+// (CONFIG.newPhoneDesign = true)، أو للمعاينة على جهاز واحد: localStorage gfu-nd-phone = 1
+const ND_PHONE = (() => { if (CONFIG.newPhoneDesign) return true; try { return localStorage.getItem('gfu-nd-phone') === '1'; } catch { return false; } })();
+const ND = (!platform.isPhone && !platform.isNative) || ND_PHONE;
+// ND_M = الجوال بالتصميم الجديد فقط (كل تغيير في شكل الجوال مشروط به؛ بدونه يبقى الجوال كما هو حرفيًا)
+const ND_M = ND && ND_PHONE && (platform.isPhone || platform.isNative);
+if (typeof document !== 'undefined') {
+  document.documentElement.classList.toggle('nd', ND);
+  document.documentElement.classList.toggle('nd-m', ND_M);
+  // أيقونات الخلفية الطافية (زينة فقط: خلف كل شيء ولا تستقبل نقرًا)
+  if (ND && !document.querySelector('.nd-decor')) {
+    const dec = document.createElement('div');
+    dec.className = 'nd-decor'; dec.setAttribute('aria-hidden', 'true');
+    dec.innerHTML = '<svg class="d1" viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.2V16c0 1.6 2.7 3 6 3s6-1.4 6-3v-4.8"/><path d="M22 9v6"/></svg>'
+      + '<svg class="d2" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>'
+      + '<svg class="d3" viewBox="0 0 24 24"><path d="M12 6.5c-2-1.5-5-2-8-1.5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5z"/><path d="M12 6.5v13"/></svg>'
+      + '<svg class="d4" viewBox="0 0 24 24"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14.5 6.5l3 3"/></svg>'
+      + '<svg class="d5" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.3 1 2.1h5c0-.8.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>';
+    document.body.prepend(dec);
+  }
+}
 const DESK_SESSION_MS = 90 * 60 * 1000;
 // الكمبيوتر بلا حساب = صفحة الربط (QR). البقاء هنا للتطوير والاختبارات فقط (gfu-dev-stay)
 const DEV_STAY = (() => { try { return localStorage.getItem('gfu-dev-stay') === '1'; } catch { return false; } })();
@@ -857,7 +879,7 @@ function openCloudLogin(fromPc = false) {
 // الآيفون: شاشة دخول إجبارية قبل استعمال التطبيق
 function LoginGate() {
   return T`<div class="gate"><div class="gate-card card">
-    <img class="gate-logo" src="icons/icon-192.png" alt="">
+    ${ND_M ? '<div class="gate-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.2V16c0 1.6 2.7 3 6 3s6-1.4 6-3v-4.8"/><path d="M22 9v6"/></svg></div>' : '<img class="gate-logo" src="icons/icon-192.png" alt="">'}
     <h1>متابعة الدرجات</h1>
     <p class="hint">سجّل دخولك بحسابك — درجاتك تُحفظ مشفّرة، وتظهر في الكمبيوتر تلقائيًا.</p>
     <div data-cl data-gate>${loginFormHTML()}</div>
@@ -1329,7 +1351,7 @@ function renderNav() {
   document.body.classList.toggle('rail-mini', mini);
   // الترتيب: الشعار (وزر إخفاء صغير) ← التنقل (+ لوحة الأدوات في شاشة الصف) ← تحت: حالة الحفظ والحساب ثم رقم الإصدار
   const onClass = route().name === 'class' && WIDE.matches;
-  const sideBtn = onClass ? T`<button type="button" class="tab rail-side" data-act="side-toggle" aria-pressed="${!S.ui.sideHidden}" title="${S.ui.sideHidden ? tr('إظهار لوحة الأدوات') : tr('إخفاء لوحة الأدوات')}"><span class="tab-ico">${icon('sidebar')}</span><span class="tab-label">لوحة الأدوات</span></button>` : '';
+  const sideBtn = onClass && !ND ? T`<button type="button" class="tab rail-side" data-act="side-toggle" aria-pressed="${!S.ui.sideHidden}" title="${S.ui.sideHidden ? tr('إظهار لوحة الأدوات') : tr('إخفاء لوحة الأدوات')}"><span class="tab-ico">${icon('sidebar')}</span><span class="tab-label">لوحة الأدوات</span></button>` : '';
   document.body.classList.toggle('cloud-desk', !!(DESK_WEB && C.session));
   document.body.classList.toggle('cloud-on', !!C.session); // مؤشر حفظ واحد: حالة الحساب بدل «محفوظ» المحلي
   const user = C.session ? esc(C.session.u) : '';
@@ -1345,10 +1367,199 @@ function renderNav() {
     : T`<button type="button" class="tab rail-acct login" data-act="cloud-login" title="${tr('تسجيل الدخول')}"><span class="tab-ico">${icon('user')}</span><span class="tab-label">تسجيل الدخول</span></button>`;
   const foot = REMOTE ? T`<span class="remote-note">${icon('phone')} <span><b>متصل بجوالك</b> — كل التعديلات تُحفظ في جوالك</span></span>`
     : platform.isNative ? T`الإصدار ${ar(CONFIG.version)}` : T`<button type="button" class="ver-check" data-act="update-check" title="${tr('ابحث عن تحديث')}">${icon('refresh')} الإصدار ${ar(CONFIG.version)} · تحديث</button>`;
+  if (ndDesk()) { document.getElementById('rail').innerHTML = ndRailHTML({ items, foot, sideBtn, mini }); return; }
   document.getElementById('rail').innerHTML = T`<div class="brand"><img src="icons/icon-192.png" alt=""><span>${esc(tr(CONFIG.appName))}</span>
       <button type="button" class="rail-toggle" data-act="rail-toggle" aria-expanded="${!mini}" title="${mini ? tr('إظهار القائمة') : tr('إخفاء القائمة')}" aria-label="${mini ? tr('إظهار القائمة') : tr('إخفاء القائمة')}">${icon(mini ? 'menu' : 'sidebar')}</button></div>
     <nav class="rail-nav">${btns}${sideBtn}</nav>
     <div class="rail-bottom">${acct}<div class="rail-foot">${foot}</div></div>`;
+}
+
+// ===================== التصميم الجديد على الكمبيوتر: القائمة الجانبية و«اليوم» (الأنماط في nd-home.css) =====================
+function ndDesk() { return ND && WIDE.matches && !document.documentElement.classList.contains('nd-m'); }
+const ND_SVG = {
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+};
+const ndIcon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ND_SVG[n]}</svg>`;
+/** علامة «!» صغيرة: الشرح يطلع عند التأشير أو التركيز (النص مترجم مسبقًا) */
+const ndHint = (t) => `<span class="tip" tabindex="0" role="note" aria-label="${esc(t)}" data-tip="${esc(t)}">!</span>`;
+const ndHM = (hm) => String(hm).replace(/^0(\d)/, '$1');
+const ND_ORD = ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة', 'الثامنة', 'التاسعة', 'العاشرة', 'الحادية عشرة', 'الثانية عشرة'];
+/** «الثالثة والرابعة» (بالإنجليزية: Periods 3–4) */
+function ndPer(x) {
+  if (!x.p) return ar(ndHM(x.t));
+  if (lang() === 'en') return x.span === 2 ? `Periods ${x.p}–${x.p + 1}` : `Period ${x.p}`;
+  return x.span === 2 ? `${ND_ORD[x.p - 1]} و${ND_ORD[x.p]}` : ND_ORD[x.p - 1];
+}
+const ndLessonName = (x) => (lang() === 'en' || !x.p ? ndPer(x) : `الحصة ${ndPer(x)}`);
+/** أسبوع المعلم الحالي: آخر أسبوع رُصد فيه أي شيء في أي صف (وإلا الأول) */
+function ndWeek() {
+  let w = 0;
+  for (const c of S.classes) {
+    const d = S.grades[c.id];
+    if (!d || !c.names.length) continue;
+    for (let x = WEEKS; x > w; x--) if (c.names.some((_, i) => isAbsent(d, x, i) || getItems(d, x, i).some((v) => v !== null))) { w = x; break; }
+  }
+  return w || 1;
+}
+/** حالة صف في أسبوع: done مكتمل، part ناقص، none ما بدأ — مع نسبة الرصد والغياب والنجوم */
+function ndWeekStat(c, w) {
+  const n = c.names.length; const d = S.grades[c.id];
+  let filled = 0; let abs = 0; let stars = 0;
+  if (d) for (let i = 0; i < n; i++) { filled += getItems(d, w, i).filter((v) => v !== null).length; if (isAbsent(d, w, i)) abs++; if (isStar(d, w, i)) stars++; }
+  const total = n * ITEMS;
+  const st = !n || !filled ? 'none' : filled >= total ? 'done' : 'part';
+  return { n, abs, stars, st, pct: st === 'done' ? 100 : total ? Math.min(99, Math.round((filled / total) * 100)) : 0 };
+}
+/** الحصة الجارية الآن (حصتي أو احتياط آخذه) */
+function ndNowLesson() {
+  if (REMOTE || C.loading) return null;
+  const now = new Date();
+  if (!isSchoolDay(now)) return null;
+  const hm = nowHM(); const k = todayK();
+  const covers = meU() ? myCovers().filter((r) => r.date === k).flatMap((r) => r.lessons) : [];
+  return [...myLessons(k).filter((x) => !x.meet), ...covers].find((x) => x.t <= hm && hm < x.end) || null;
+}
+// تفاصيل الحصة (الصف، الوقت، الباقي، وقت الدخول) مخفية افتراضيًا: الطلاب قد يشوفون الشاشة — ولا تُحفظ
+let ndEye = false;
+function ndLessonCard() {
+  const x = ndNowLesson();
+  if (!x) return '';
+  const mins = (hm) => { const [h, m] = String(hm).split(':').map(Number); return h * 60 + m; };
+  const d = new Date(); const cur = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+  const s = mins(x.t); const e = mins(x.end);
+  const pct = Math.max(0, Math.min(100, Math.round(((cur - s) / Math.max(1, e - s)) * 100)));
+  const left = Math.max(0, Math.ceil(e - cur));
+  let inAt = '';
+  const t0 = Number(C.session && C.session.t) || 0;
+  if (t0) { const td = new Date(t0); const tm = td.getHours() * 60 + td.getMinutes(); if (dayKeyOf(td) === todayK() && tm >= s - 10 && tm < e) inAt = `${td.getHours()}:${pad2(td.getMinutes())}`; }
+  const lbl = ndEye ? tr('إخفاء تفاصيل الحصة') : tr('إظهار تفاصيل الحصة');
+  return `<div class="me-lesson" data-testid="rail-lesson">
+    <div class="me-row me-head"><b>${esc(ndLessonName(x))}</b><button type="button" class="me-eye" data-act="lesson-eye" aria-pressed="${ndEye}" aria-label="${esc(lbl)}" title="${esc(lbl)}">${icon(ndEye ? 'eyeOff' : 'eye')}</button></div>
+    <div class="bar ${x.span === 2 ? 'two' : ''}" role="progressbar" aria-label="${esc(tr('الوقت المنقضي من الحصة'))}" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
+    <div class="me-det" ${ndEye ? '' : 'hidden'}>
+      <div class="me-row"><span>${esc(x.label)}</span><span class="num">${ar(ndHM(x.t))} – ${ar(ndHM(x.end))}</span></div>
+      <div class="me-row"><span class="num">${esc(T`باقي ${ar(left)} د`)}${ndHint(tr('وقت الحصة من جدول المدرسة. الشريط يبين كم مضى منها'))}</span></div>
+      ${inAt ? `<div class="me-in num">${esc(T`دخلت الحصة ${ar(inAt)} ✓`)}</div>` : ''}
+    </div></div>`;
+}
+function ndPaintLesson() { document.querySelectorAll('[data-rail-lesson]').forEach((el) => { el.innerHTML = ndLessonCard(); }); }
+setInterval(() => { if (document.visibilityState === 'visible' && ndDesk()) ndPaintLesson(); }, 20 * 1000);
+function ndIsDark() { const t = S.settings.theme; return t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches); }
+function ndRailHTML({ items, foot, sideBtn, mini }) {
+  const r = route();
+  const curCls = r.p && r.p.id && cls(r.p.id) && ['class', 'student', 'editor', 'transferOut', 'transferIn'].includes(r.name) ? r.p.id : null;
+  const root = ROOTS.includes(r.name) ? r.name : (S.stack[0] || {}).name;
+  const navBtn = (n, ic, label) => `<button type="button" class="tab" data-act="nav" data-to="${n}" ${!curCls && root === n ? 'aria-current="page"' : ''} title="${esc(label)}"><span class="tab-ico">${ic}</span><span class="tab-label">${esc(label)}</span></button>`;
+  const w = ndWeek();
+  const stTxt = { done: tr('الأسبوع مكتمل'), part: tr('الأسبوع ناقص'), none: tr('ما بدأ') };
+  const clsBtns = S.classes.map((c) => {
+    const s = ndWeekStat(c, w);
+    return `<button type="button" class="tab rail-cls" data-act="rail-class" data-id="${esc(c.id)}" ${curCls === c.id ? 'aria-current="page"' : ''} title="${esc(c.label)}"><span class="tab-label">${esc(c.label)}</span><span class="dot ${s.st}" role="img" aria-label="${esc(stTxt[s.st])}"></span></button>`;
+  }).join('');
+  const others = items.filter(([n]) => n !== 'home' && !(n === 'live' && ((DESK_WEB && WIDE.matches) || (C.role === 'head' && C.session)))).map(([n, ic, label]) => navBtn(n, icon(ic), label)).join('');
+  const name = String(S.settings.teacher || (C.session && C.session.u) || '').trim();
+  const nC = S.classes.length;
+  const cc = nC === 1 ? tr('صف واحد') : nC === 2 ? tr('صفّان') : nC ? T`${ar(nC)} صفوف` : '';
+  const unit = C.session && C.dept ? deptName(C.dept) : S.settings.subject ? subjectLabel(S.settings.subject) : '';
+  const sub = [unit, cc].filter(Boolean).join(' · ');
+  const dark = ndIsDark();
+  const tl = dark ? tr('الوضع الفاتح') : tr('الوضع الداكن');
+  // حالة الحفظ والحساب كما هي (data-ra-sync / data-cloud-timer / cloud-logout) — الشكل فقط جديد
+  const acct = !CLOUD_ON ? '' : C.session
+    ? `<div class="rail-account nd-acct"><div class="ra-sync s-${C.state}" data-ra-sync>${raSyncHTML()}</div>${DESK_WEB ? `<div class="ra-row"><div class="ra-timer" title="${esc(railTip())}"><span>${esc(tr('خروج تلقائي بعد'))}</span><b class="num" data-cloud-timer dir="ltr">${fmtLeft(cloudLeftMs())}</b></div><button type="button" class="ra-logout" data-act="cloud-logout" title="${esc(tr('تسجيل الخروج'))}" aria-label="${esc(tr('تسجيل الخروج'))}">${icon('logout')}</button></div>` : ''}</div>`
+    : `<button type="button" class="tab rail-acct login" data-act="cloud-login" title="${esc(tr('تسجيل الدخول'))}"><span class="tab-ico">${icon('user')}</span><span class="tab-label">${esc(tr('تسجيل الدخول'))}</span></button>`;
+  const me = REMOTE ? '' : `<div class="me"><div class="me-top"><div class="me-who">${name ? `<b dir="auto">${esc(name)}</b>` : ''}${sub ? `<div class="muted">${esc(sub)}</div>` : ''}</div><button type="button" class="theme-btn" data-act="theme-flip" aria-label="${esc(tl)}" title="${esc(tl)}">${ndIcon(dark ? 'sun' : 'moon')}</button></div><div data-rail-lesson>${ndLessonCard()}</div></div>`;
+  const tglL = mini ? tr('إظهار القائمة') : tr('إخفاء القائمة');
+  return `<div class="brand"><span class="brand-name">${esc(tr(CONFIG.appName))}</span>
+      <button type="button" class="rail-toggle" data-act="rail-toggle" aria-expanded="${!mini}" title="${esc(tglL)}" aria-label="${esc(tglL)}">${icon(mini ? 'menu' : 'sidebar')}</button></div>
+    <nav class="rail-nav">${navBtn('home', ndIcon('sun'), tr('اليوم'))}
+      ${nC ? `<div class="rail-label">${esc(tr('صفوفي'))}${ndHint(tr('النقطة جنب الصف: أخضر = الأسبوع مكتمل، برتقالي = ناقص، رمادي = ما بدأ'))}</div>${clsBtns}` : ''}
+      <div class="rail-label">${esc(tr('أخرى'))}</div>${others}${sideBtn}</nav>
+    <div class="rail-bottom">${me}${acct}<div class="rail-foot">${foot}</div></div>`;
+}
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act="rail-class"], [data-act="theme-flip"], [data-act="lesson-eye"]');
+  if (!el || el.disabled) return;
+  const a = el.dataset.act;
+  if (a === 'lesson-eye') {
+    ndEye = !ndEye; ndPaintLesson();
+    const b = document.querySelector('[data-act="lesson-eye"]'); if (b) b.focus({ preventScroll: true });
+  } else if (a === 'theme-flip') {
+    S.settings.theme = ndIsDark() ? 'light' : 'dark';
+    applyTheme();
+    if (route().name === 'settings') render(); else renderNav();
+    const b = document.querySelector('[data-act="theme-flip"]'); if (b) b.focus({ preventScroll: true });
+    saveSettingsNow().catch(() => {});
+  } else if (a === 'rail-class') {
+    const id = el.dataset.id; const r = route();
+    if (!cls(id) || (r.name === 'class' && r.p.id === id)) return;
+    S.ui.selected = null; setFilter('all');
+    go('class', { id }, { replace: S.stack.length > 1 });
+  }
+});
+/** «حصص اليوم» على الكمبيوتر: عنوان + أزرار الاحتياط، ثم مربعات الحصص، ثم الطلبات (بطاقات برتقالية) */
+function ndDayHTML(o) {
+  const { view, key, tK, nK, hm, todaySchool, mineOn, covers, hasTt, empty, openHTML, mineHTML, coversHTML, canAsk, absentLabel, leftFree } = o;
+  const rows = (view === 'today' && !todaySchool ? [] : myLessons(key)).map((x) => {
+    const r = mineOn.find((q) => q.lessons.some((y) => lessonId(y) === lessonId(x)));
+    const done = key === tK && x.end <= hm; const now = key === tK && x.t <= hm && hm < x.end;
+    let c = done ? 'done' : now ? 'now' : ''; let tag = done ? tr('تم ✓') : now ? tr('الحين') : '';
+    if (x.meet) c += ' meet';
+    else if (r && r.takenBy) { c += ' covered'; tag = T`يغطيها ${r.takenBy.name}`; } else if (r) { c += ' pending'; tag = tr('بانتظار معلم احتياط'); }
+    const own = !x.meet && S.classes.find((k) => k.label === x.label);
+    const inner = `<span class="sd-time num">${ar(ndHM(x.t))}</span><strong>${esc(x.label)}</strong><small>${esc(ndPer(x))}${tag ? ` · <b>${esc(tag)}</b>` : ''}</small>`;
+    return { t: x.t, html: own ? `<button type="button" class="sd-row tl ${c}" data-t="${esc(x.t)}" data-act="open-class" data-id="${esc(own.id)}">${inner}</button>` : `<div class="sd-row tl ${c}" data-t="${esc(x.t)}">${inner}</div>` };
+  });
+  for (const r of covers.filter((q) => q.date === key)) {
+    for (const x of r.lessons) {
+      const done = key === tK && x.end <= hm;
+      rows.push({ t: x.t, html: `<div class="sd-row tl cover ${done ? 'done' : ''}" data-t="${esc(x.t)}" data-testid="sd-cover"><span class="sd-time num">${ar(ndHM(x.t))}</span><strong>${esc(x.label)}</strong><small>${esc(ndPer(x))} · <b>${esc(T`احتياط: بتاخذ حصة ${r.from.name}`)}</b></small></div>` });
+    }
+  }
+  rows.sort((a, b) => a.t.localeCompare(b.t));
+  const list = hasTt || covers.length ? `<div class="sd-list tl-grid" data-day="${key}">${rows.length ? rows.map((x) => x.html).join('') : `<p class="hint sd-empty">${esc(empty)}</p>`}</div>` : '';
+  C.myDaySeg = hasTt || covers.length ? `<div class="seg sd-seg" role="group" aria-label="${esc(tr('حصصي'))}"><button type="button" data-act="day-view" data-v="today" aria-pressed="${view === 'today'}">${esc(tr('اليوم'))}</button><button type="button" data-act="day-view" data-v="next" aria-pressed="${view === 'next'}">${esc(dayLabel(nK))}</button></div>` : '';
+  const acts = canAsk ? `<div class="sd-actions"><button type="button" class="btn sd-btn" data-act="sub-absent">${esc(absentLabel)}</button>${leftFree.length ? `<button type="button" class="btn sd-btn sd-urgent" data-act="sub-urgent">${esc(tr('استئذان طارئ'))}</button>` : ''}</div>` : '';
+  const title = T`حصص ${dayWord(key)}`; // «حصص اليوم» / «حصص بكرة» / «حصص الأحد»
+  return `<section class="my-day nd-day" data-testid="my-day" aria-label="${esc(tr('حصصي'))}">
+    <div class="h2row"><h2>${esc(title)}${list ? ndHint(tr('من جدول المدرسة. الإطار = الحصة الحين، والبرتقالي = حصة احتياط')) : ''}</h2>${acts}</div>
+    ${list}${openHTML}${mineHTML}${coversHTML}</section>`;
+}
+function ndClassCard(c) {
+  const w = ndWeek(); const s = ndWeekStat(c, w);
+  let nextT = '';
+  if (s.n && s.st === 'none' && isSchoolDay(new Date())) { const hm = nowHM(); const x = myLessons(todayK()).find((y) => !y.meet && y.label === c.label && y.t > hm); if (x) nextT = T`الحصة ${ar(ndHM(x.t))}`; }
+  const left = !s.n ? `${icon('plus')} ${esc(tr('أضف الطلاب'))}` : esc(s.st === 'done' ? tr('مكتمل ✓') : s.st === 'part' ? T`الرصد ${ar(s.pct)}%` : tr('ما بدأ'));
+  const right = s.n && s.st !== 'none' ? T`غياب ${ar(s.abs)} · نجوم ${ar(s.stars)}` : nextT;
+  return `<article class="card class-card tap nd-cc" data-act="open-class" data-id="${c.id}" role="button" tabindex="0" aria-label="${esc(c.label)}">
+    <h3>${esc(c.label)}</h3>
+    <div class="cc-meta">${s.n ? `${esc(students(s.n))} · ${esc(T`الأسبوع ${ar(w)}`)}` : esc(tr('بلا طلاب بعد'))}</div>
+    <div class="progress ${s.st}" role="progressbar" aria-label="${esc(tr('نسبة الرصد'))}" aria-valuenow="${s.pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${s.pct}%"></span></div>
+    <div class="cc-foot"><span class="cc-where ${s.st}">${left}</span>${right ? `<span class="num">${esc(right)}</span>` : ''}</div>
+  </article>`;
+}
+function ndHomeHTML(body) {
+  C.myDaySeg = '';
+  const day = myDayCard();
+  const tName = String(S.settings.teacher || '').replace(/^\s*(أ\.|أ\s|الأستاذ|استاذ|أستاذ)\s*/, '').trim();
+  const d = new Date();
+  let dm = '';
+  try { dm = d.toLocaleDateString(lang() === 'en' ? 'en-GB' : 'ar-KW-u-nu-latn', { day: 'numeric', month: 'long' }); } catch { dm = `${d.getDate()}/${d.getMonth() + 1}`; }
+  const date = `${tr(DAYS[d.getDay()])} ${dm}${S.classes.length ? ' · ' + T`الأسبوع ${ar(ndWeek())}` : ''}`;
+  const g = d.getHours() < 12 ? tr('صباح الخير') : tr('مساء الخير');
+  const hello = tName ? T`${g}، أ. ${tName}` : g;
+  return `<header class="appbar nd-hero"><div class="appbar-row">
+      <div class="nd-hello"><div class="nd-date">${esc(date)}</div><h1>${esc(hello)}</h1></div>
+      <div class="nd-hero-acts">${C.myDaySeg}${bellBtn()}</div>
+    </div></header>
+    <div class="wrap stack home-wrap nd-home">
+      ${movedHTML()}
+      ${day}
+      ${S.classes.length ? `<h2 class="nd-h2">${esc(tr('صفوفي'))}</h2>` : ''}
+      ${body}
+      <p class="hint version-line num" data-testid="app-version">${platform.isNative || REMOTE ? T`الإصدار ${ar(CONFIG.version)}` : T`<button type="button" class="ver-check" data-act="update-check">${icon('refresh')} الإصدار ${ar(CONFIG.version)} · ابحث عن تحديث</button>`}</p>
+    </div>`;
 }
 
 function appbar({ title, sub = '', backBtn = true, actions = '', save = false }) {
@@ -1831,6 +2042,7 @@ function myDayCardHTML() {
     const r = mineOn.find((q) => q.lessons.some((y) => lessonId(y) === lessonId(x)));
     const done = key === tK && x.end <= hm;
     let tag = ''; let c = done ? 'done' : '';
+    if (ND_M && key === tK && !done && x.t <= hm) c += ' now'; // الحصة الحالية (إطار في التصميم الجديد للجوال)
     if (x.meet) c += ' meet';
     else if (r && r.takenBy) { c += ' covered'; tag = T`يغطيها ${r.takenBy.name}`; } else if (r) { c += ' pending'; tag = tr('بانتظار معلم احتياط'); }
     return { t: x.t, html: `<div class="sd-row ${c}" data-t="${esc(x.t)}"><span class="sd-time num">${ar(x.t)}</span><span class="grow"><strong>${esc(x.label)}</strong><small>${esc(lessonPer(x))}${tag ? ` · <b>${esc(tag)}</b>` : ''}</small></span></div>` };
@@ -1860,6 +2072,7 @@ function myDayCardHTML() {
   // الخميس/الجمعة: «بغيب الأحد؟» (يوم الدوام الجاي) بدل «بكرة»
   const absentLabel = nK === dayKeyOf(addDays(now, 1)) ? tr('بغيب بكرة؟') : T`بغيب ${tr(DAYS[dateOfKey(nK).getDay()])}؟`;
   const acts = canAsk ? `<div class="sd-actions"><button type="button" class="btn sd-btn" data-act="sub-absent">${icon('calendar')} ${esc(absentLabel)}</button>${leftFree.length ? `<button type="button" class="btn sd-btn sd-urgent" data-act="sub-urgent">${icon('bolt')} ${esc(tr('استئذان طارئ'))}</button>` : ''}</div>` : '';
+  if (ndDesk()) return ndDayHTML({ view, key, tK, nK, hm, todaySchool, mineOn, covers, hasTt, empty, openHTML, mineHTML, coversHTML, canAsk, absentLabel, leftFree });
   return `<section class="card my-day" data-testid="my-day" aria-label="${esc(tr('حصصي'))}">
     <div class="sd-head"><strong class="sd-title">${icon('calendar')} ${esc(tr('حصصي'))}</strong>${seg}</div>
     ${list}${openHTML}${mineHTML}${coversHTML}${acts}</section>`;
@@ -1921,6 +2134,10 @@ function movedHTML() {
   if (!ON_OLD_HOST || !CONFIG.siteUrl) return '';
   return T`<div class="alert warn moved" data-testid="moved">${icon('info')}<div class="grow"><strong>التطبيق انتقل لرابط جديد</strong><p>افتح الرابط الجديد وأضفه للشاشة الرئيسية، ثم سجّل دخولك بنفس حسابك — درجاتك ترجع تلقائيًا.</p><a class="btn primary sm" href="${esc(CONFIG.siteUrl)}" dir="ltr">${esc(CONFIG.siteUrl.replace(/^https:\/\//, '').replace(/\/$/, ''))}</a></div></div>`;
 }
+// الجوال بالتصميم الجديد: سطر التاريخ فوق التحية («الثلاثاء ٨ ديسمبر»)
+function ndDateLine() {
+  try { return new Date().toLocaleDateString(lang() === 'en' ? 'en-GB' : 'ar-KW-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' }); } catch { return ''; }
+}
 function Home() {
   const st = S.settings;
   const tName = String(st.teacher || '').replace(/^\s*(أ\.|أ\s|الأستاذ|استاذ|أستاذ)\s*/, '').trim(); // بلا «أ.» مكرر لو كتبها المعلم
@@ -1943,11 +2160,12 @@ function Home() {
       <button type="button" class="btn primary lg block" data-act="new-class">${icon('plus')} أضف صفك</button>
       <p class="hint" style="margin-top:12px">لديك نسخة احتياطية؟ <button type="button" class="btn ghost sm" data-act="restore">استرجاع نسخة</button></p></div>`;
   } else {
-    body = `<div class="home-grid stack">${S.classes.map(classCard).join('')}${REMOTE && false ? '' : T`<button type="button" class="card add-card" data-act="new-class">${icon('plus')}<span>أضف صفًا</span></button>`}</div>`
+    body = (ND_M ? `<h2 class="nd-m-title">${esc(tr('صفوفي'))}</h2>` : '') + `<div class="home-grid stack">${S.classes.map(classCard).join('')}${REMOTE && false ? '' : T`<button type="button" class="card add-card" data-act="new-class">${icon('plus')}<span>أضف صفًا</span></button>`}</div>`
       + (S.classes.filter((c) => c.names.length).length >= 2 ? T`<button type="button" class="card challenge-card" data-act="challenge"><span class="ch-ico" aria-hidden="true">⚔️</span><span class="grow"><strong>تحدي الشعب</strong><small>أي شعبة أكثر نجوم وحضور؟ اعرضها للطلاب</small></span>${icon('next')}</button>` : '');
   }
+  if (ndDesk()) return ndHomeHTML(body);
 
-  return T`${appbar({ title: helloTitle, sub: helloSub, backBtn: false, save: true, actions: addBtn + bellBtn() })}
+  return T`${appbar({ title: helloTitle, sub: ND_M ? `${esc(ndDateLine())} · ${helloSub}` : helloSub, backBtn: false, save: true, actions: addBtn + bellBtn() })}
   <div class="wrap stack home-wrap">
     ${movedHTML()}
     ${myDayCard()}
@@ -2449,6 +2667,7 @@ function pickClassSheet(current, done) {
 }
 
 function classCard(c) {
+  if (ndDesk()) return ndClassCard(c);
   const n = c.names.length;
   const d = dataOf(c.id);
   const pr = progress(d, n);
@@ -2526,6 +2745,18 @@ function ClassScreen(p) {
   const sub = wide && n ? `<span id="week-status" class="hdr-status">${statusNow}</span>` : students(n);
   const taken = C.role !== 'head' && secKey(c) ? reservedBy(secKey(c)) : '';
   const takenHTML = taken ? T`<div class="wrap" style="padding-bottom:0"><div class="alert warn" data-testid="reserved">${icon('warn')}<div class="grow"><strong>هذه الشعبة محجوزة لـ ${esc(taken)}</strong><p>بياناتها عنده. أزلها من صفوفك إن لم تكن تدرّسها.</p><button type="button" class="btn sm" data-act="delete-class-id" data-id="${c.id}">${icon('trash')} أزلها من صفوفي</button></div></div></div>` : '';
+  if (ND && wide && n) {
+    // التصميم الجديد (الكمبيوتر): الاسم والعدد، وتحته عنوان الدرس (اختياري) والإحصاءات، والأسابيع في الجهة المقابلة
+    ndOpen = null;
+    return `<div class="ndc-head">
+      <button type="button" class="btn ndc-back" data-act="back" aria-label="${tr('رجوع')}" title="${tr('رجوع')}">${icon('back')}</button>
+      <div class="ndc-ttl"><h1><bdi>${esc(c.label)}</bdi> <small class="cnt">${students(n)}</small></h1>
+        <div class="ndc-sub">${typeof p.tab === 'number' ? `<span class="ndc-ltw" id="nd-lt">${ndLessonBtn(d, p.tab)}</span>` : ''}<span class="ndc-stats" id="nd-stats">${ndStatsHTML(c, d, p.tab)}</span>${C.session ? cloudChip() : '<span data-save-state></span>'}</div>
+        <span id="week-status" class="hdr-status" hidden>${statusNow}</span></div>
+      ${ndWeeksHTML(c, d, p.tab)}
+      ${REMOTE ? `<div class="host-ctl" data-host>${hostCtlHTML()}</div>` : ''}
+    </div>${takenHTML}${body}`;
+  }
   return `<div class="cls-head">${appbar({ title: c.label, sub, save: true, actions: wide ? hdr : menuBtn })}${n && !wide ? weekbar : ''}</div>${takenHTML}${body}`;
 }
 afterRender.class = (p) => {
@@ -2545,6 +2776,317 @@ afterRender.class = (p) => {
 
 function skeleton() {
   return `<div class="stack" aria-busy="true">${'<div class="skel" style="height:120px"></div>'.repeat(5)}</div>`;
+}
+
+// =====================================================================
+// التصميم الجديد — شاشة الصف على الكمبيوتر (ND): رأس + شريط أدوات زجاجي بقوائم + الجدول + بطاقة الطالب في الوسط
+// =====================================================================
+let ndOpen = null; // القائمة المفتوحة: qf (تعبئة سريعة) · more (المزيد) · f (الفلتر) · wk (الأسابيع الإضافية)
+function ndMenu(m) {
+  ndOpen = m && ndOpen !== m ? m : null;
+  document.querySelectorAll('[data-ndm]').forEach((el) => el.classList.toggle('open', el.dataset.ndm === ndOpen));
+  document.querySelectorAll('[data-act="nd-menu"]').forEach((b) => b.setAttribute('aria-expanded', String(b.dataset.m === ndOpen)));
+}
+// ضغطة خارج القائمة أو على أحد بنودها تغلقها (إلا بنود data-keep مثل نطاق الفلتر)
+document.addEventListener('click', (e) => {
+  if (!ndOpen || e.target.closest('[data-act="nd-menu"]')) return;
+  const inMenu = e.target.closest('[data-ndm]');
+  if (inMenu && (!e.target.closest('[data-act]') || e.target.closest('[data-keep]'))) return;
+  ndMenu(null);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !ndOpen) return;
+  const b = document.querySelector(`[data-act="nd-menu"][data-m="${ndOpen}"]`);
+  ndMenu(null);
+  if (b) b.focus();
+});
+const ndTip = (t) => `<span class="nd-tip" tabindex="0" role="note" aria-label="${esc(t)}" data-tip="${esc(t)}">!</span>`;
+const ndOpenCls = (m) => (ndOpen === m ? 'open' : '');
+const ndMean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+// حالة الأسبوع لزر الأسبوع: done مكتمل · part بدأ ولم يكتمل · '' لم يبدأ
+function ndWeekState(c, d, w) {
+  const n = c.names.length;
+  if (weekComplete(d, w, n)) return 'done';
+  return c.names.some((_, i) => isAbsent(d, w, i) || getItems(d, w, i).some((v) => v != null)) ? 'part' : '';
+}
+function ndWeeksHTML(c, d, tab) {
+  const n = c.names.length;
+  const b = (w, extra = '') => `<button type="button" role="tab" class="nd-wk ${ndWeekState(c, d, w)} ${extra} ${tab === w ? 'on' : ''}" aria-selected="${tab === w}" data-act="tab" data-tab="${w}" aria-label="${T`الأسبوع ${ar(w)}`}"${extra ? ` title="${tr('أسبوع إضافي — لا يدخل في المجموع')}"` : ''}>${ar(w)}</button>`;
+  const main10 = Array.from({ length: WEEKS }, (_, j) => b(j + 1)).join('');
+  const ext = Array.from({ length: ALL_WEEKS - WEEKS }, (_, j) => b(WEEKS + j + 1, 'extra')).join('');
+  const exOn = typeof tab === 'number' && tab > WEEKS;
+  const finDone = n && !finalsRemaining(d, n);
+  return `<div class="nd-weeks" role="tablist" aria-label="${tr('الأسابيع')}">${main10}
+    ${ext ? `<span class="nd-wsep" aria-hidden="true"></span><div class="nd-mwrap"><button type="button" class="nd-wk wide more ${exOn ? 'on' : ''}" data-act="nd-menu" data-m="wk" aria-haspopup="true" aria-expanded="false" aria-label="${tr('أسابيع إضافية')}">${exOn ? ar(tab) : `${ar(WEEKS + 1)}–${ar(ALL_WEEKS)}`} <span class="caret" aria-hidden="true">▾</span></button><div class="nd-pop nd-wmenu" data-ndm="wk"><span class="cap">${tr('أسابيع إضافية')}</span>${ext}</div></div>` : ''}
+    <button type="button" role="tab" class="nd-wk wide fin ${finDone ? 'done' : ''} ${tab === 'fin' ? 'on' : ''}" aria-selected="${tab === 'fin'}" data-act="tab" data-tab="fin">${tr('النهائية')}</button>
+    ${ndTip(tr('أخضر = الأسبوع مكتمل، برتقالي = ناقص، والمحدّد = الأسبوع المفتوح. الأسابيع الإضافية لا تدخل في المجموع'))}
+  </div>`;
+}
+// عنوان الدرس: اختياري لكل أسبوع — يظهر إن وُجد (اضغطه للتعديل)، وإلا رابط خفيف لإضافته
+function ndLessonBtn(d, w) {
+  const t = getWeekMeta(d, w).lesson;
+  return t
+    ? `<button type="button" class="nd-lt" data-act="lesson-edit" title="${esc(T`عنوان درس الأسبوع ${ar(w)} — اضغط للتعديل`)}">${esc(t)}</button>`
+    : `<button type="button" class="nd-lt empty" data-act="lesson-edit" title="${esc(T`اكتب عنوان درس الأسبوع ${ar(w)} (اختياري)`)}">${tr('+ عنوان الدرس (اختياري)')}</button>`;
+}
+function ndLessonEdit(p) {
+  const box = document.getElementById('nd-lt');
+  const c = cls(p.id);
+  if (!box || !c || typeof p.tab !== 'number') return;
+  const w = p.tab;
+  const inp = document.createElement('input');
+  inp.className = 'nd-lt-in';
+  inp.value = getWeekMeta(dataOf(c.id), w).lesson || '';
+  inp.placeholder = tr('عنوان الدرس');
+  inp.maxLength = 120;
+  inp.autocomplete = 'off';
+  inp.setAttribute('aria-label', T`عنوان درس الأسبوع ${ar(w)}`);
+  let done = false;
+  const finish = (save, refocus) => {
+    if (done) return;
+    done = true;
+    const dd = dataOf(c.id);
+    if (save) {
+      const v = inp.value.trim();
+      if (v !== (getWeekMeta(dd, w).lesson || '')) { setWeekMeta(dd, w, 'lesson', v); markDirty(c.id); livePatchMeta(c.id, w); }
+    }
+    const b = document.getElementById('nd-lt');
+    if (b) { b.innerHTML = ndLessonBtn(dataOf(c.id), w); if (refocus) { const x = b.querySelector('button'); if (x) x.focus({ preventScroll: true }); } }
+  };
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true, true); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false, true); }
+  });
+  inp.addEventListener('blur', () => finish(true, false));
+  box.replaceChildren(inp);
+  inp.focus();
+  inp.select();
+}
+// الإحصاءات تحت اسم الصف: نسبة الرصد (خانات هذا الأسبوع)، المتوسط، الغياب
+function ndStatsHTML(c, d, w) {
+  const n = c.names.length;
+  const totals = c.names.map((_, i) => finalTotal(d, i)).filter((v) => v != null);
+  const sep = '<span class="sep" aria-hidden="true">·</span>';
+  const avgFin = ndMean(totals);
+  if (w === 'fin') {
+    return `${sep}<span>${tr('اكتمل النهائي')} <b class="num">${ar(totals.length)}/${ar(n)}</b></span>${sep}<span>${tr('المتوسط')} <b class="num">${fmt(avgFin)}</b>${ndTip(tr('متوسط المجموع النهائي للصف من ١٠٠'))}</span>`;
+  }
+  let filled = 0; let abs = 0;
+  c.names.forEach((_, i) => {
+    if (isAbsent(d, w, i)) { abs++; filled += ITEMS; } else filled += getItems(d, w, i).filter((v) => v != null).length;
+  });
+  const pct = n ? Math.round((filled / (n * ITEMS)) * 100) : 0;
+  const wk = ndMean(c.names.map((_, i) => (isAbsent(d, w, i) ? null : weekTotal(d, w, i))).filter((v) => v != null));
+  // قبل اكتمال أي مجموع نهائي: متوسط مجموع هذا الأسبوع (من ٢٠) بدل «—»
+  const avg = totals.length ? avgFin : wk;
+  const avgTip = totals.length ? tr('متوسط المجموع النهائي للصف من ١٠٠') : T`متوسط مجموع هذا الأسبوع من ${ar(CONFIG.itemMax * ITEMS)} للطلاب المكتملين`;
+  return `${sep}<span>${tr('الرصد')} <b class="num">${ar(pct)}%</b>${ndTip(tr('كم خانة رُصدت من درجات هذا الأسبوع (الغائب يُحسب مرصودًا)'))}</span>${sep}<span>${tr('المتوسط')} <b class="num">${fmt(avg)}</b>${ndTip(avgTip)}</span>${sep}<span>${tr('غياب')} <b class="num">${ar(abs)}</b></span>`;
+}
+function paintNdHead() {
+  const r = route();
+  if (!ND || r.name !== 'class') return;
+  const c = cls(r.p.id);
+  if (!c) return;
+  const d = dataOf(c.id);
+  const s = document.getElementById('nd-stats');
+  if (s) s.innerHTML = ndStatsHTML(c, d, r.p.tab);
+  const lt = document.getElementById('nd-lt');
+  if (lt && typeof r.p.tab === 'number' && !lt.querySelector('input')) lt.innerHTML = ndLessonBtn(d, r.p.tab);
+}
+// شريط الأدوات الزجاجي فوق الجدول
+function ndToolbar(c, d, w) {
+  const fin = w === 'fin';
+  const f = S.ui.filter || 'all';
+  const undoOn = S.ui.undo && S.ui.undo.classId === c.id && S.ui.undo.week === w;
+  const live = REMOTE ? `<button type="button" class="btn" data-act="present" data-id="${c.id}">${icon('monitor')} ${tr('اعرض للطلاب')}</button>`
+    : DESK_WEB ? '' : `<button type="button" class="btn" data-act="go-live" data-id="${c.id}">${icon('monitor')} ${tr('اعرض للطلاب')}</button>`;
+  const item = (attrs, label, sub = '', ic = '', cls2 = '') => `<button type="button" role="menuitem" class="${cls2}" ${attrs}>${ic ? icon(ic) : ''}<span class="lbl">${label}${sub ? `<small>${sub}</small>` : ''}</span></button>`;
+  const qf = fin
+    ? `<div class="ttl">${tr('الخانات الفارغة فقط')}</div>
+      ${item('data-act="fill-fin" data-k="all"', tr('الكل كامل'), tr('كل الدرجات النهائية'), 'plus')}<hr>
+      ${FINS.map((x, k) => item(`data-act="fill-fin" data-k="${k}"`, `${esc(x.label)} <span class="num muted">${ar(x.max)}</span>`)).join('')}`
+    : `<div class="ttl">${T`للأسبوع ${ar(w)} فقط — الخانات الفارغة للحاضرين`}</div>
+      ${item('data-act="fill" data-k="all"', tr('الكل كامل'), tr('كل البنود'), 'plus')}<hr>
+      <div class="ttl">${tr('الكل كامل في بند واحد')}</div>
+      ${CRIT.map((cr, k) => item(`data-act="fill" data-k="${k}"`, esc(cr.label))).join('')}<hr>
+      ${item('data-act="nd-present"', tr('الكل حاضر'), tr('يرجّع الغائبين حاضرين'), 'check')}<hr>
+      ${item('data-act="nd-clear"', tr('امسح درجات الأسبوع'), tr('تقدر تتراجع بعدها'), '', 'danger')}`;
+  const meta = fin ? null : getWeekMeta(d, w);
+  const more = `${item(`data-act="add-student" data-id="${c.id}"`, tr('طالب جديد'), '', 'plus')}
+    ${item(`data-act="edit-class" data-id="${c.id}"`, tr('قائمة الطلاب'), '', 'users')}
+    ${item(`data-act="go" data-to="transferOut" data-id="${c.id}"`, tr('نقل طلاب'), '', 'send')}<hr>
+    ${item(`data-act="export-xlsx" data-id="${c.id}"`, tr('تصدير Excel'), '', 'sheet')}
+    ${item(`data-act="report-grades" data-id="${c.id}"`, tr('طباعة كشف'), '', 'file')}
+    ${meta ? item('data-act="week-tools"', tr('تاريخ الأسبوع'), meta.date ? esc(meta.date) : tr('لم يُكتب بعد'), 'calendar') : ''}
+    ${REMOTE ? '' : `<hr>${item(`data-act="delete-class-id" data-id="${c.id}"`, tr('حذف الصف'), '', 'trash', 'danger')}`}`;
+  const fopts = fin
+    ? `<div class="ttl">${tr('اعرض الطلاب')}</div>
+      <button type="button" role="menuitemradio" class="fopt f-all" data-act="filter" data-f="all" aria-checked="${!S.ui.missingOnly}"><span class="lbl">${tr('الكل')}</span></button>
+      <button type="button" role="menuitemradio" class="fopt f-missing" data-act="missing-toggle" aria-checked="${!!S.ui.missingOnly}"><span class="lbl">${tr('لم يُرصد فقط')}</span><span class="fc-n num">${ar(finalsRemaining(d, c.names.length))}</span></button>`
+    : filterBar(c, d, w);
+  const fOn = fin ? !!S.ui.missingOnly : f !== 'all';
+  const pill = !fOn ? '' : fin
+    ? `<button type="button" class="nd-fpill" data-act="missing-toggle" title="${tr('إلغاء الفلتر')}">${tr('لم يُرصد')} <span class="fc-n num">${ar(finalsRemaining(d, c.names.length))}</span> ${icon('x')}</button>`
+    : `<button type="button" class="nd-fpill" data-act="filter" data-f="all" title="${tr('إلغاء الفلتر')}">${fLabel(f)} <span class="fc-n num">${ar(filterCount(c, d, w, f))}</span> ${icon('x')}</button>`;
+  return `<div class="ndc-tb" role="toolbar" aria-label="${tr('أدوات الصف')}">
+    <div class="nd-mwrap"><button type="button" class="btn nd-qf" data-act="nd-menu" data-m="qf" aria-haspopup="true" aria-expanded="${ndOpen === 'qf'}">${icon('plus')} ${tr('تعبئة سريعة')} <span class="caret" aria-hidden="true">▾</span></button>
+      <div class="nd-pop nd-menu nd-qmenu ${ndOpenCls('qf')}" data-ndm="qf" role="menu" aria-label="${tr('تعبئة سريعة')}">${qf}</div></div>
+    ${ndTip(tr('تعبّئ الخانات الفارغة فقط — وتقدر تتراجع بعدها'))}
+    ${fin ? '' : `<button type="button" class="btn" data-act="random-pick">${icon('shuffle')} ${tr('عشوائي')}</button>`}
+    ${live}
+    <button type="button" class="btn" data-act="undo-bulk" ${undoOn ? `title="${esc(T`تراجع عن «${S.ui.undo.label}»`)}"` : 'disabled'}>${icon('undo')} ${tr('تراجع')}</button>
+    ${ndTip(tr('يرجّع آخر «تعبئة سريعة» أو «الكل حاضر» أو «مسح درجات الأسبوع»'))}
+    <div class="nd-mwrap"><button type="button" class="btn" data-act="nd-menu" data-m="more" aria-haspopup="true" aria-expanded="${ndOpen === 'more'}">${icon('more')} ${tr('المزيد')}</button>
+      <div class="nd-pop nd-menu nd-mmenu ${ndOpenCls('more')}" data-ndm="more" role="menu" aria-label="${tr('المزيد')}">${more}</div></div>
+    <div class="search ndc-search ${fOn ? 'f-on' : ''}">${icon('search')}<input class="input" type="search" data-search placeholder="${tr('ابحث عن طالب')}" value="${esc(S.ui.search)}" aria-label="${tr('ابحث عن طالب')}" autocomplete="off">${pill}<span class="vsep" aria-hidden="true"></span>
+      <div class="nd-mwrap"><button type="button" class="nd-fbtn ${fOn ? 'on' : ''}" data-act="nd-menu" data-m="f" aria-haspopup="true" aria-expanded="${ndOpen === 'f'}" aria-label="${tr('فلتر الطلاب')}" title="${tr('فلتر الطلاب')}">${icon('filter')}</button>
+        <div id="fbar" class="nd-pop nd-fmenu ${ndOpenCls('f')}" data-ndm="f" role="menu" aria-label="${tr('فلتر الطلاب')}">${fopts}</div></div>
+    </div>
+  </div>`;
+}
+function ndKeys(fin = false) {
+  const en = lang() === 'en';
+  return `<div class="ndc-keys"><span><kbd>Enter</kbd> ${tr('الخانة التالية')}</span><span><kbd>↑</kbd><kbd>↓</kbd> ${tr('بين الطلاب')}</span><span><kbd>${en ? '←' : '→'}</kbd><kbd>${en ? '→' : '←'}</kbd> ${tr('بين الخانات')}</span>${fin ? '' : `<span><kbd>${en ? 'F' : 'ك'}</kbd> ${tr('كامل')}</span><span><kbd>${en ? 'A' : 'غ'}</kbd> ${tr('غياب')}</span>`}<span>${tr('اضغط اسم الطالب لبطاقته')}</span></div>`;
+}
+const ndTotText = (d, w, i) => { if (isAbsent(d, w, i)) return '—'; const t = weekTotal(d, w, i); return t == null ? '…' : fmt(t); };
+function ndGrid(c, d, w, idxs) {
+  const max = CONFIG.itemMax * ITEMS;
+  const rows = idxs.map((i) => {
+    const vals = getItems(d, w, i);
+    const abs = isAbsent(d, w, i);
+    const star = isStar(d, w, i);
+    const t = weekTotal(d, w, i);
+    const nm = esc(c.names[i]);
+    return `<tr data-stu="${i}" class="nd-row ${studentComplete(d, w, i) ? 'complete' : ''} ${abs ? 'absent' : ''}">
+      <td class="idx num">${ar(i + 1)}</td>
+      <td class="name"><button type="button" class="stu-name" data-act="open-student" data-idx="${i}">${weekIssues(d, w, i).length ? `<span class="issue-mark" title="${tr('تنبيه هذا الأسبوع')}">!</span>` : ''}${nm}${isTopStar(d, c.names.length, i) ? cupHTML() : ''}</button></td>
+      ${CRIT.map((cr, k) => `<td class="nd-c"><input class="score-input" inputmode="decimal" autocomplete="off" data-score="item" data-idx="${i}" data-k="${k}" value="${vals[k] == null ? '' : ar(vals[k])}" placeholder="—" aria-label="${esc(cr.label)} — ${nm}"><span class="cell-err" data-err></span></td>`).join('')}
+      <td class="total num ${!abs && t === max ? 'full' : ''}"><span class="tot-v" data-total>${ndTotText(d, w, i)}</span><button type="button" class="btn-full" data-act="full" data-idx="${i}" aria-label="${T`كامل: ${ar(CONFIG.itemMax)} في كل البنود`} — ${nm}">${icon('check')}${tr('كامل')}</button></td>
+      <td class="att"><button type="button" class="abs-btn ${abs ? 'on' : ''}" data-act="absent" data-idx="${i}" aria-pressed="${abs}" title="${tr('اضغط للتبديل بين حاضر وغائب')}">${abs ? tr('غائب') : tr('حاضر')}</button></td>
+      <td class="st"><button type="button" class="star-btn ${star ? 'on' : ''}" data-act="star" data-idx="${i}" aria-pressed="${star}" aria-label="${tr('نجمة تميّز')} — ${nm}">${icon('star')}</button></td>
+    </tr>`;
+  }).join('');
+  return `<div class="grid-wrap nd-grid-wrap"><table class="grid nd-grid">
+    <thead><tr><th class="idx">${tr('م')}</th><th class="name">${tr('الطالب')}</th>${CRIT.map((cr) => `<th>${esc(cr.label)}<small>${T`من ${ar(CONFIG.itemMax)}`}</small></th>`).join('')}<th class="total">${tr('المجموع')}${ndTip(tr('مجموع البنود لهذا الأسبوع. «…» يعني فيه خانة ناقصة'))}<small>${T`من ${ar(max)}`}</small></th><th class="att">${tr('الحضور')}${ndTip(tr('اضغط للتبديل بين حاضر وغائب. الغائب درجاته أصفار'))}</th><th class="st">${tr('تميّز')}${ndTip(tr('نجمة تشجيع تظهر للطلاب في شاشة العرض، ولا تؤثر على الدرجة. 🏆 = الأكثر نجومًا'))}</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+function ndWeekBody(c, d, w, visible, f, q) {
+  const empty = `<p class="hint nd-empty">${f === 'missing' && !q ? tr('🎉 كل الطلاب مكتملون في هذا الأسبوع') : (f !== 'all' && !q ? filterEmpty(f) : tr('لا نتائج'))}</p>`;
+  return `<div class="ndc-body">${ndToolbar(c, d, w)}
+    <div class="ndc-table"><div id="stu-list" class="stu-scroll">${visible.length ? ndGrid(c, d, w, visible) : empty}</div></div>
+    ${ndKeys()}</div>`;
+}
+function ndFinBody(c, d, idxs) {
+  const fh = (t, max) => `<th>${t}<small>${T`من ${ar(max)}`}</small></th>`;
+  const rows = idxs.map((i) => {
+    const fin = getFin(d, i);
+    const t = finalTotal(d, i);
+    const nm = esc(c.names[i]);
+    return `<tr data-stu="${i}" class="nd-row ${t != null ? 'complete' : ''}"><td class="idx num">${ar(i + 1)}</td><td class="name"><button type="button" class="stu-name" data-act="open-student" data-idx="${i}">${nm}</button></td>
+      <td class="num muted-v" data-p1>${fmt(periodScore(d, i, 1))}</td><td class="num muted-v" data-p2>${fmt(periodScore(d, i, 2))}</td><td class="num muted-v" data-form>${fmt(formative(d, i))}</td>
+      ${FINS.map((x, k) => `<td class="nd-c"><input class="score-input" inputmode="decimal" autocomplete="off" data-score="fin" data-idx="${i}" data-k="${k}" value="${fin[k] == null ? '' : ar(fin[k])}" placeholder="—" aria-label="${esc(x.label)} — ${nm}"><span class="cell-err" data-err></span></td>`).join('')}
+      <td class="total num ${t != null ? 'full' : ''}" data-total>${fmt(t)}</td></tr>`;
+  }).join('');
+  const half = CONFIG.itemMax * ITEMS;
+  const table = idxs.length ? `<div class="grid-wrap nd-grid-wrap"><table class="grid nd-grid nd-fin">
+    <thead><tr><th class="idx">${tr('م')}</th><th class="name">${tr('الطالب')}</th>${fh(tr('الفترة الأولى'), half)}${fh(tr('الفترة الثانية'), half)}${fh(tr('البنائي'), half * 2)}${FINS.map((x) => fh(esc(x.label), x.max)).join('')}${fh(tr('المجموع'), 100)}</tr></thead>
+    <tbody>${rows}</tbody></table></div>` : `<p class="hint nd-empty">${tr('لا نتائج')}</p>`;
+  return `<div class="ndc-body">${ndToolbar(c, d, 'fin')}
+    <div class="ndc-table"><div id="stu-list" class="stu-scroll">${table}</div></div>
+    ${ndKeys(true)}</div>`;
+}
+// «الكل حاضر»: يلغي غياب كل الغائبين في هذا الأسبوع (ترجع درجاتهم السابقة إن وُجدت) — مع تراجع
+function ndAllPresent(p) {
+  const c = cls(p.id); const w = p.tab;
+  if (!c || typeof w !== 'number') return;
+  const d = dataOf(c.id);
+  const who = c.names.map((_, i) => i).filter((i) => isAbsent(d, w, i));
+  if (!who.length) { toast(tr('كل الطلاب حاضرون')); return; }
+  who.forEach((i) => { setAbsent(d, w, i, false); livePatchItems(c.id, w, i); });
+  const after = new Map(who.map((i) => [i, JSON.stringify(getItems(d, w, i))]));
+  markDirty(c.id); haptic('success');
+  const namesAt = c.names.slice();
+  const undo = () => {
+    S.ui.undo = null;
+    const cc = cls(c.id);
+    if (!cc) return;
+    const dd = dataOf(cc.id);
+    const map = mapStudentsSince(namesAt, cc.names);
+    // من عدّل المعلم درجاته بعدها لا نرجّعه غائبًا
+    who.forEach((i0) => { const i = map[i0]; if (i == null || isAbsent(dd, w, i) || JSON.stringify(getItems(dd, w, i)) !== after.get(i0)) return; setAbsent(dd, w, i, true); livePatchItems(cc.id, w, i); });
+    markDirty(cc.id);
+    if (route().name === 'class') { rerenderList(); refreshChip(cc, w); }
+    toast(tr('تم التراجع'));
+  };
+  S.ui.undo = { classId: c.id, week: w, label: tr('الكل حاضر'), fn: undo };
+  rerenderList(); refreshChip(c, w);
+  toast(T`أُلغي غياب ${students(who.length)}`, { action: { label: tr('تراجع'), fn: () => S.ui.undo && S.ui.undo.fn === undo && undo() } });
+}
+// «امسح درجات الأسبوع»: يمسح درجات الحاضرين في هذا الأسبوع (الغياب لا يتغير) — بتأكيد ثم تراجع
+async function ndClearWeek(p) {
+  const c = cls(p.id); const w = p.tab;
+  if (!c || typeof w !== 'number') return;
+  const d = dataOf(c.id);
+  const plan = [];
+  c.names.forEach((_, i) => { if (isAbsent(d, w, i)) return; const v = getItems(d, w, i); if (v.some((x) => x != null)) plan.push([i, v]); });
+  if (!plan.length) { toast(tr('لا توجد درجات في هذا الأسبوع')); return; }
+  const nCells = plan.reduce((a, [, v]) => a + v.filter((x) => x != null).length, 0);
+  const ok = await confirmDialog({ title: T`مسح درجات الأسبوع ${ar(w)}؟`, text: T`ستُمسح ${cells(nCells)} لـ ${students(plan.length)}. الغياب لا يتغير، ويمكنك التراجع بعدها.`, ok: tr('امسح'), danger: true });
+  if (!ok) return;
+  plan.forEach(([i]) => { for (let k = 0; k < ITEMS; k++) setItem(d, w, i, k, null); livePatchItems(c.id, w, i); });
+  markDirty(c.id); haptic('light');
+  const namesAt = c.names.slice();
+  const undo = () => {
+    S.ui.undo = null;
+    const cc = cls(c.id);
+    if (!cc) return;
+    const dd = dataOf(cc.id);
+    const map = mapStudentsSince(namesAt, cc.names);
+    // نرجّع فقط الخانات التي ما زالت فارغة (ما كتبه المعلم بعد المسح يبقى)
+    plan.forEach(([i0, v]) => {
+      const i = map[i0];
+      if (i == null || isAbsent(dd, w, i)) return;
+      const cur = getItems(dd, w, i);
+      v.forEach((x, k) => { if (cur[k] == null && x != null) setItem(dd, w, i, k, x); });
+      livePatchItems(cc.id, w, i);
+    });
+    markDirty(cc.id);
+    if (route().name === 'class') { rerenderList(); refreshChip(cc, w); }
+    toast(tr('تم التراجع'));
+  };
+  S.ui.undo = { classId: c.id, week: w, label: tr('مسح درجات الأسبوع'), fn: undo };
+  rerenderList(); refreshChip(c, w);
+  toast(T`مُسحت ${cells(nCells)}`, { action: { label: tr('تراجع'), fn: () => S.ui.undo && S.ui.undo.fn === undo && undo() } });
+}
+// بطاقة الطالب (الكمبيوتر): نافذة زجاجية في الوسط — المجموع، الحضور والنجوم والملاحظات، الفترتان والبنائي
+function openStuSheet(c, i, w) {
+  if (!c || i >= c.names.length) return;
+  const d = dataOf(c.id);
+  const sm = studentSummary(d, i);
+  const at = attendanceSummary(d, c.names.length)[i];
+  const seen = at.present + at.count;
+  const att = seen ? Math.round((at.present / seen) * 100) : null;
+  const half = CONFIG.itemMax * ITEMS;
+  const pw = Math.ceil(WEEKS / 2);
+  const run = (a, b) => ndMean(Array.from({ length: b - a + 1 }, (_, j) => weekTotal(d, a + j, i)).filter((v) => v != null));
+  const p1 = sm.p1 ?? run(1, pw); const p2 = sm.p2 ?? run(pw + 1, WEEKS);
+  const bar = (label, v, max, part, ok = false) => `<div class="prow"><span>${label}${part && v != null ? ` <small class="muted">${tr('حتى الآن')}</small>` : ''}</span><span class="num">${fmt(v)} / ${ar(max)}</span></div>
+    <div class="bar ${ok ? 'ok' : ''}"><span style="width:${v == null ? 0 : Math.max(0, Math.min(100, (v / max) * 100)).toFixed(1)}%"></span></div>`;
+  const nm = c.names[i];
+  const s = openSheet(`<div class="nds-top"><div class="nds-av" aria-hidden="true">${esc(String(nm).trim().charAt(0))}</div>
+      <div class="nds-who"><h2>${esc(nm)}${isTopStar(d, c.names.length, i) ? cupHTML() : ''}</h2><div class="muted">${T`<bdi>${esc(c.label)}</bdi> — رقم ${ar(i + 1)}`}</div></div></div>
+    <div class="nds-total ${sm.total != null ? '' : 'pend'}"><span>${tr('المجموع النهائي')}</span>${sm.total != null ? `<b class="num">${fmt(sm.total)} <small>/ ${ar(100)}</small></b>` : `<b class="pend-t">${tr('لم يكتمل بعد')}</b>`}</div>
+    <div class="nds-trio"><div><b class="num">${att == null ? '—' : `${ar(att)}%`}</b>${tr('الحضور')}</div><div><b class="num">${ar(starCount(d, i))} <span class="nds-star">${icon('star')}</span></b>${tr('النجوم')}</div><div><b class="num">${ar(getNotes(d, i).length)}</b>${tr('ملاحظات')}</div></div>
+    ${bar(tr('الفترة الأولى'), p1, half, sm.p1 == null)}
+    ${bar(tr('الفترة الثانية'), p2, half, sm.p2 == null)}
+    ${bar(tr('البنائي'), sm.formative, half * 2, false, true)}
+    <div class="nds-acts">
+      <button type="button" class="btn" data-act="nd-stu-full" data-idx="${i}">${tr('التفاصيل أسبوع بأسبوع')}</button>
+      <button type="button" class="btn" data-act="cert-student" data-id="${c.id}" data-idx="${i}">${tr('شهادة تقدير')}</button>
+      <button type="button" class="btn" data-act="share-student" data-id="${c.id}" data-idx="${i}" title="${tr('مشاركة بطاقة الطالب مع ولي الأمر')}">${tr('لولي الأمر')}</button>
+    </div>`, { label: tr('بطاقة الطالب') });
+  s.sheet.classList.add('nd-stu');
+  s.sheet.dataset.week = typeof w === 'number' ? String(w) : '';
+  s.sheet.addEventListener('click', (e) => { if (e.target.closest('[data-act]')) setTimeout(() => s.close(), 0); });
 }
 
 // الكمبيوتر: عمود جانبي ثابت (يسار) — الأسابيع، أدوات الأسبوع، الإجراءات، الملخص
@@ -2694,6 +3236,17 @@ function filterBar(c, d, w) {
       <div class="seg fscope" role="group" aria-label="النطاق"><button type="button" data-act="fscope" data-s="week" aria-pressed="${sc === 'week'}">الأسبوع ${ar(w)}</button><button type="button" data-act="fscope" data-s="all" aria-pressed="${sc === 'all'}">كل الأسابيع</button></div>
       <button type="button" class="btn sm" data-act="filter-share">${icon('send')} مشاركة القائمة</button>
     </div>` : '';
+  if (ND) {
+    // قائمة الفلتر في مربع البحث: كل خيار مع عدده، والمختار بالأصفر
+    const sub = { missing: tr('فيه خانة فارغة — لم تُرصد درجته بعد'), low: tr('أقل من الدرجة الكاملة في بند واحد على الأقل'), full: tr('الدرجة الكاملة في كل البنود') };
+    const opts = FILTER_KEYS.map((k) => {
+      const act = k === 'missing' ? 'data-act="missing-toggle"' : `data-act="filter" data-f="${k}"`;
+      return `<button type="button" role="menuitemradio" class="fopt f-${k}" ${act} aria-checked="${f === k}">${k === 'star' ? icon('star') : ''}<span class="lbl">${fLabel(k)}${sub[k] ? `<small>${sub[k]}</small>` : ''}</span>${k === 'all' ? '' : `<span class="fc-n num">${ar(cnt(k))}</span>`}</button>`;
+    }).join('');
+    const ndExtra = STAT_F.includes(f) ? `<div class="fres"><div class="seg fscope" role="group" aria-label="${tr('النطاق')}"><button type="button" data-act="fscope" data-keep data-s="week" aria-pressed="${sc === 'week'}">${T`الأسبوع ${ar(w)}`}</button><button type="button" data-act="fscope" data-keep data-s="all" aria-pressed="${sc === 'all'}">${tr('كل الأسابيع')}</button></div>
+      <button type="button" class="fopt" data-act="filter-share">${icon('send')}<span class="lbl">${tr('مشاركة القائمة')}</span></button></div>` : '';
+    return `<div class="ttl">${tr('اعرض الطلاب')}</div>${opts}${ndExtra}`;
+  }
   if (!S.ui.sideHidden) return `<div class="side-title">${tr('فلتر الطلاب')}</div><div class="fgrid" role="group" aria-label="${tr('فلتر الطلاب')}">${chips}</div>${extra}`;
   return `<div class="fchips wrap" role="group" aria-label="${tr('فلتر الطلاب')}">${chips}</div>${extra}`;
 }
@@ -2737,6 +3290,9 @@ function syncFilter({ leaving = false } = {}) {
     if (now.length === next.length && bar.querySelectorAll('button').length === tmp.querySelectorAll('button').length) now.forEach((el, k) => { if (el.textContent !== next[k].textContent) el.textContent = next[k].textContent; });
     else bar.innerHTML = tmp.innerHTML;
   }
+  // التصميم الجديد: عدد الفلتر المفعّل في الشارة داخل مربع البحث
+  const pillN = document.querySelector('.nd-fpill .fc-n');
+  if (pillN && (S.ui.filter || 'all') !== 'all') { const v = ar(filterCount(c, d, r.p.tab, S.ui.filter)); if (pillN.textContent !== v) pillN.textContent = v; }
   const f = S.ui.filter;
   if (!STAT_F.includes(f) && !(leaving && f === 'missing')) return;
   const keep = editingRow();
@@ -2832,6 +3388,7 @@ function weekTab(c, d, w) {
     </div>`;
   }
 
+  if (ND) return ndWeekBody(c, d, w, visible, f, q);
   const list = weekGrid(c, d, w, visible);
   const side = T`
     ${weekDateCard(c, d, route().p || { tab: w })}
@@ -3017,6 +3574,7 @@ function finTab(c, d) {
     <label class="toggle-line">لم يُرصد فقط <input type="checkbox" class="switch" data-act="missing" ${S.ui.missingOnly ? 'checked' : ''}></label></div>`;
   const search = T`<div class="search">${icon('search')}<input class="input" type="search" data-search placeholder="ابحث باسم الطالب أو رقمه" value="${esc(q)}" aria-label="بحث"></div>`;
   let list;
+  if (ND && WIDE.matches) return ndFinBody(c, d, idxs);
   if (WIDE.matches) {
     list = T`<div class="grid-wrap"><table class="grid"><thead><tr><th>م</th><th class="name">اسم الطالب</th><th>الفترة 1<br><small>/ 20</small></th><th>الفترة 2<br><small>/ 20</small></th><th>البنائي<br><small>/ 40</small></th>
       ${FINS.map((f) => `<th>${esc(f.label)}<br><small>/ ${ar(f.max)}</small></th>`).join('')}<th>المجموع<br><small>/ 100</small></th></tr></thead><tbody>
@@ -3121,10 +3679,16 @@ function refreshStudent(c, w, i, { rerenderInputs = false } = {}) {
       const t = weekTotal(d, w, i);
       const tot = el.querySelector('[data-total]');
       if (tot) {
-        if (el.tagName === 'TR') tot.textContent = t == null ? '—' : fmt(t);
+        if (el.classList.contains('nd-row')) tot.textContent = ndTotText(d, w, i);
+        else if (el.tagName === 'TR') tot.textContent = t == null ? '—' : fmt(t);
         else tot.outerHTML = totalBadge(t, CONFIG.itemMax * ITEMS);
       }
       el.classList.toggle('complete', studentComplete(d, w, i));
+      if (el.classList.contains('nd-row')) {
+        const abs = isAbsent(d, w, i);
+        el.classList.toggle('absent', abs);
+        const td = el.querySelector('td.total'); if (td) td.classList.toggle('full', !abs && t === CONFIG.itemMax * ITEMS);
+      }
       if (rerenderInputs) {
         const vals = getItems(d, w, i);
         if (el.tagName === 'TR') {
@@ -3143,7 +3707,7 @@ function refreshStudent(c, w, i, { rerenderInputs = false } = {}) {
     if (ab.getAttribute('aria-pressed') !== String(on)) {
       ab.classList.toggle('on', on);
       ab.setAttribute('aria-pressed', String(on));
-      ab.innerHTML = el.tagName === 'TR' ? (on ? tr('غائب ✓') : tr('غياب')) : (on ? T`${icon('undo')} تسجيل حضور` : T`${icon('x')} غياب`);
+      ab.innerHTML = el.classList.contains('nd-row') ? (on ? tr('غائب') : tr('حاضر')) : el.tagName === 'TR' ? (on ? tr('غائب ✓') : tr('غياب')) : (on ? T`${icon('undo')} تسجيل حضور` : T`${icon('x')} غياب`);
     }
   }
   const st = document.getElementById('week-status');
@@ -3156,11 +3720,19 @@ function refreshStudent(c, w, i, { rerenderInputs = false } = {}) {
     : (weekComplete(d, w, n) ? tr('مكتمل ✓') : T`باقي ${ar(weekRemaining(d, w, n))} من ${ar(n)}`);
   refreshChip(c, w);
   if (S.ui.selected && S.ui.selected.idx === i) refreshAside(); else if (!S.ui.selected) refreshAside();
+  paintNdHead();
 }
 
 // علامة ✓ على شريحة الأسبوع
 function refreshChip(c, w) {
   const d = dataOf(c.id); const n = c.names.length;
+  // التصميم الجديد: زر الأسبوع في الرأس (أخضر مكتمل / برتقالي ناقص) — الرقم يبقى كما هو
+  const nw = main().querySelector(`.nd-wk[data-tab="${w}"]`);
+  if (nw) {
+    const st = w === 'fin' ? (n && !finalsRemaining(d, n) ? 'done' : '') : ndWeekState(c, d, w);
+    nw.classList.toggle('done', st === 'done'); nw.classList.toggle('part', st === 'part');
+    return;
+  }
   const chip = main().querySelector(`.chip[data-tab="${w}"]`);
   if (!chip) return;
   const done = w === 'fin' ? !finalsRemaining(d, n) : weekComplete(d, w, n);
@@ -5066,7 +5638,8 @@ document.addEventListener('click', async (e) => {
     case 'class-menu': showClassMenu(p); break;
     case 'open-student': {
       const idx = +el.dataset.idx;
-      if (ASIDE.matches && r.name === 'class' && !S.ui.sideHidden) { S.ui.selected = { id: p.id, idx }; refreshAside(); revealAside(); }
+      if (ND && WIDE.matches && r.name === 'class') openStuSheet(cls(p.id), idx, p.tab);
+      else if (ASIDE.matches && r.name === 'class' && !S.ui.sideHidden) { S.ui.selected = { id: p.id, idx }; refreshAside(); revealAside(); }
       else go('student', { id: p.id, idx, week: typeof p.tab === 'number' ? p.tab : null });
       break;
     }
@@ -5075,6 +5648,12 @@ document.addEventListener('click', async (e) => {
     case 'share-student': shareStudent(el.dataset.id, +el.dataset.idx); break;
     case 'chip': case 'full': case 'other': await onScoreAction(act, el, p); break;
     case 'fill': quickFill(p, el.dataset.k); break;
+    // التصميم الجديد (شاشة الصف على الكمبيوتر)
+    case 'nd-menu': ndMenu(el.dataset.m); break;
+    case 'lesson-edit': ndLessonEdit(p); break;
+    case 'nd-present': ndAllPresent(p); break;
+    case 'nd-clear': ndClearWeek(p); break;
+    case 'nd-stu-full': go('student', { id: p.id, idx: +el.dataset.idx, week: typeof p.tab === 'number' ? p.tab : null }); break;
     case 'fill-fin': quickFillFin(p, el.dataset.k); break;
     case 'random-pick': openRandomPick(p); break;
     case 'today': {
@@ -5249,7 +5828,7 @@ function showWeekPicker(p) {
     const rem = weekRemaining(d, w, n);
     const started = rem < n;
     const meta = getWeekMeta(d, w);
-    return T`<button type="button" class="wk ${done ? 'done' : ''} ${p.tab === w ? 'on' : ''}" data-act="tab" data-tab="${w}">
+    return T`<button type="button" class="wk ${done ? 'done' : ''}${ND_M && started && !done ? ' part' : ''} ${p.tab === w ? 'on' : ''}" data-act="tab" data-tab="${w}">
       <b>أسبوع ${ar(w)}</b><small>${done ? tr('✓ مكتمل') : started ? T`باقي ${ar(rem)}` : tr('لم يبدأ')}${meta.date ? ` · ${esc(meta.date)}` : ''}</small></button>`;
   };
   const finDone = !finalsRemaining(d, n);
@@ -5335,6 +5914,7 @@ function rerenderList() {
   const sub = document.getElementById('week-sub');
   if (sub) { const d = dataOf(c.id); const n = c.names.length; const w = r.p.tab;
     sub.textContent = w === 'fin' ? (finalsRemaining(d, n) ? T`باقي ${ar(finalsRemaining(d, n))}` : tr('مكتملة ✓')) : (weekComplete(d, w, n) ? tr('مكتمل ✓') : T`باقي ${ar(weekRemaining(d, w, n))} من ${ar(n)}`); }
+  paintNdHead();
 }
 
 async function onScoreAction(act, el, p) {
@@ -5757,7 +6337,8 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keydown', (e) => {
   const t = e.target;
   if (!t.matches || !t.matches('input[data-score]')) return;
-  const all = [...main().querySelectorAll('input[data-score]')];
+  // التصميم الجديد: صف الغائب (خاناته مخفية) يُتخطّى في التنقل
+  const all = [...main().querySelectorAll('input[data-score]')].filter((x) => x === t || !x.closest('tr.nd-row.absent'));
   const pos = all.indexOf(t);
   let next = null;
   if (e.key === 'Enter') { e.preventDefault(); next = all[pos + 1]; if (!next) t.blur(); }
@@ -5767,6 +6348,43 @@ document.addEventListener('keydown', (e) => {
     next = all[pos + (e.key === 'ArrowDown' ? per : -per)];
   }
   if (next) { next.focus(); next.select(); keepVisible(next); }
+});
+// التصميم الجديد (جدول الكمبيوتر): ←/→ بين خانات الطالب، و«ك»/F = الدرجة الكاملة، و«غ»/A = غياب
+document.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (!t.matches || !t.matches('tr.nd-row input[data-score]') || e.ctrlKey || e.metaKey || e.altKey) return;
+  const row = t.closest('tr');
+  const ins = [...row.querySelectorAll('input[data-score]')];
+  const k = ins.indexOf(t);
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    if (t.value && !(t.selectionStart === 0 && t.selectionEnd === t.value.length)) return; // المؤشر داخل الرقم: يتحرك فيه
+    const fwd = (e.key === 'ArrowLeft') === (document.documentElement.dir === 'rtl');
+    const nx = ins[k + (fwd ? 1 : -1)];
+    if (nx) { e.preventDefault(); nx.focus(); nx.select(); }
+    return;
+  }
+  if (t.dataset.score !== 'item') return;
+  const r = route();
+  if (r.name !== 'class' || typeof r.p.tab !== 'number') return;
+  const i = +t.dataset.idx;
+  const below = () => {
+    const rows = [...main().querySelectorAll('#stu-list tr.nd-row')];
+    const at = rows.findIndex((x) => +x.dataset.stu === i);
+    const nr = rows.slice(at + 1).find((x) => !x.classList.contains('absent'));
+    const inp = nr && nr.querySelectorAll('input[data-score]')[k];
+    if (inp) { inp.focus(); inp.select(); keepVisible(inp); }
+  };
+  if (['ك', 'f', 'F'].includes(e.key)) {
+    e.preventDefault();
+    t.value = ar(CONFIG.itemMax);
+    onScoreInput(t, r.p);
+    below();
+  } else if (['غ', 'a', 'A'].includes(e.key)) {
+    e.preventDefault();
+    const b = row.querySelector('[data-act="absent"]');
+    if (b) b.click();
+    below();
+  }
 });
 // قيمة مرفوضة (مثل ٧ من ٥، أو ١٥ من ١٠) لا تبقى في الخانة بعد الخروج منها: نرجع الدرجة التي كانت قبل الكتابة
 // (حتى لا يبقى «١» من أول حرف في «١٥») ونُبقي رسالة الخطأ

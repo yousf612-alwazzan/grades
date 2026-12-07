@@ -1,0 +1,104 @@
+/* ===== التصميم الجديد (2.32) — الأساس: الألوان، الخلفية المتدرجة، الأيقونات الطافية، القائمة الجانبية =====
+   يعمل فقط مع الصنف html.nd (الكمبيوتر الآن؛ الجوال لاحقًا بمفتاح CONFIG.newPhoneDesign).
+   القاعدة: الأزرق للخلفية فقط — الأزرار والمختار بالأسود/الأبيض، والحالات بالأخضر والأصفر والأحمر. */
+
+html.nd {
+  --bg: #f4f5fa; --card: #ffffff; --text: #151826; --muted: #5b6072; --border: #e5e7f0;
+  --primary: #1c2230; --primary-ink: #ffffff; --primary-soft: rgba(28, 34, 48, .07); --primary-strong: #0f131c;
+  --success: #0f7a55; --success-soft: #e0f5ec; --error: #b9322a; --error-soft: #fdecea; --warning: #a14607; --warning-soft: #fff3e2;
+  --chip: #eef0f6; --overlay: rgba(18, 22, 38, .42);
+  --shadow: 0 1px 2px rgba(22, 26, 48, .04), 0 6px 22px rgba(22, 26, 48, .06);
+  --shadow-lg: 0 18px 50px rgba(22, 26, 48, .20);
+  --grad-primary: linear-gradient(135deg, #2a3142 0%, #151a25 100%);
+  --grad-soft: linear-gradient(135deg, #f4f5f8 0%, #eceef3 100%);
+  --glow: 0 6px 18px rgba(20, 24, 36, .18);
+  --bg-grad: radial-gradient(1250px 860px at 94% -8%, rgba(70, 120, 235, .24) 0%, rgba(70, 120, 235, .09) 44%, transparent 72%), radial-gradient(1100px 800px at 2% 106%, rgba(70, 120, 235, .22) 0%, rgba(70, 120, 235, .08) 44%, transparent 72%), linear-gradient(180deg, #fdfdff 0%, #f6f8fd 100%);
+  --surface: rgba(255, 255, 255, .82); --glass: rgba(255, 255, 255, .60); --glass-strong: rgba(255, 255, 255, .84); --glass-edge: rgba(255, 255, 255, .75);
+  --line-strong: #d9dce8; --faint: #c3c7d5; --cell-bg: #fff;
+  --decor-op: .07; --decor-ink: #3557d6;
+  --star: #f5b301; --warm: #a45606;
+  --bar-fill: linear-gradient(90deg, #df9f35, #efbb5a);
+  --sel-bg: #fff1d6; --sel-ink: #7a4a05;
+}
+@media (prefers-color-scheme: dark) {
+  html.nd:not([data-theme="light"]) {
+    --bg: #0b0d12; --card: #151a24; --text: #eef2f7; --muted: #a9b6c8; --border: #262e3d;
+    --primary: #f3f6fb; --primary-ink: #152030; --primary-soft: rgba(255, 255, 255, .10); --primary-strong: #ffffff;
+    --success: #74d3a4; --success-soft: #15312b; --error: #f59a92; --error-soft: #3a2226; --warning: #efbd6e; --warning-soft: #352c1a;
+    --chip: #212939; --overlay: rgba(3, 5, 10, .66);
+    --shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 8px 24px rgba(0, 0, 0, .34);
+    --shadow-lg: 0 18px 50px rgba(4, 9, 18, .55);
+    --grad-primary: linear-gradient(135deg, #ffffff 0%, #e4eaf3 100%);
+    --grad-soft: linear-gradient(135deg, rgba(255, 255, 255, .11) 0%, rgba(255, 255, 255, .07) 100%);
+    --glow: 0 4px 14px rgba(255, 255, 255, .08);
+    --bg-grad: radial-gradient(1250px 860px at 94% -8%, rgba(44, 98, 214, .44) 0%, rgba(40, 90, 200, .17) 44%, transparent 72%), radial-gradient(1100px 800px at 2% 106%, rgba(40, 90, 200, .40) 0%, rgba(40, 90, 200, .15) 44%, transparent 72%), #0b0d12;
+    --surface: rgba(21, 26, 36, .72); --glass: rgba(21, 27, 38, .62); --glass-strong: rgba(27, 34, 48, .90); --glass-edge: rgba(255, 255, 255, .07);
+    --line-strong: #37425a; --faint: #5f6c84; --cell-bg: #1c2331;
+    --decor-op: .08; --decor-ink: #cfe0f5;
+    --star: #f5c451; --warm: #f3c878;
+    --bar-fill: linear-gradient(90deg, #e9b560 0%, #f3cb82 100%);
+    --sel-bg: rgba(240, 192, 100, .16); --sel-ink: #f6d594;
+  }
+}
+html.nd[data-theme="dark"] {
+  --bg: #0b0d12; --card: #151a24; --text: #eef2f7; --muted: #a9b6c8; --border: #262e3d;
+  --primary: #f3f6fb; --primary-ink: #152030; --primary-soft: rgba(255, 255, 255, .10); --primary-strong: #ffffff;
+  --success: #74d3a4; --success-soft: #15312b; --error: #f59a92; --error-soft: #3a2226; --warning: #efbd6e; --warning-soft: #352c1a;
+  --chip: #212939; --overlay: rgba(3, 5, 10, .66);
+  --shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 8px 24px rgba(0, 0, 0, .34);
+  --shadow-lg: 0 18px 50px rgba(4, 9, 18, .55);
+  --grad-primary: linear-gradient(135deg, #ffffff 0%, #e4eaf3 100%);
+  --grad-soft: linear-gradient(135deg, rgba(255, 255, 255, .11) 0%, rgba(255, 255, 255, .07) 100%);
+  --glow: 0 4px 14px rgba(255, 255, 255, .08);
+  --bg-grad: radial-gradient(1250px 860px at 94% -8%, rgba(44, 98, 214, .44) 0%, rgba(40, 90, 200, .17) 44%, transparent 72%), radial-gradient(1100px 800px at 2% 106%, rgba(40, 90, 200, .40) 0%, rgba(40, 90, 200, .15) 44%, transparent 72%), #0b0d12;
+  --surface: rgba(21, 26, 36, .72); --glass: rgba(21, 27, 38, .62); --glass-strong: rgba(27, 34, 48, .90); --glass-edge: rgba(255, 255, 255, .07);
+  --line-strong: #37425a; --faint: #5f6c84; --cell-bg: #1c2331;
+  --decor-op: .08; --decor-ink: #cfe0f5;
+  --star: #f5c451; --warm: #f3c878;
+  --bar-fill: linear-gradient(90deg, #e9b560 0%, #f3cb82 100%);
+  --sel-bg: rgba(240, 192, 100, .16); --sel-ink: #f6d594;
+}
+
+/* الخلفية: تدرّج ناعم من الأطراف + أيقونات كبيرة تطفو ببطء (داخل التطبيق حركة خفيفة) */
+html.nd body { background: var(--bg); }
+.nd-decor { display: none; }
+html.nd .nd-decor { display: block; position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; background: var(--bg-grad); color: var(--decor-ink); }
+html.nd .nd-decor svg { position: absolute; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; opacity: var(--decor-op); --amp: .6;
+  animation: nd-drift var(--t, 60s) ease-in-out infinite alternate, nd-bob var(--b, 11s) ease-in-out var(--bd, 0s) infinite alternate; will-change: transform; }
+@keyframes nd-drift { from { transform: translate(0, 0) rotate(var(--r0, 0deg)); } to { transform: translate(var(--dx, 0), var(--dy, 0)) rotate(var(--r1, 0deg)); } }
+@keyframes nd-bob { 0% { translate: calc(-10px * var(--amp)) calc(8px * var(--amp)); rotate: calc(-2.5deg * var(--amp)); } 50% { translate: calc(6px * var(--amp)) calc(-14px * var(--amp)); rotate: calc(2deg * var(--amp)); } 100% { translate: calc(12px * var(--amp)) calc(4px * var(--amp)); rotate: calc(3deg * var(--amp)); } }
+html.nd .nd-decor .d1 { width: 320px; height: 320px; top: 4%; inset-inline-start: 2%; --t: 64s; --r0: -10deg; --r1: 6deg; --dx: -46px; --dy: 34px; --b: 10s; }
+html.nd .nd-decor .d2 { width: 210px; height: 210px; top: 40%; inset-inline-end: 27%; --t: 52s; --r0: 8deg; --r1: -14deg; --dx: 38px; --dy: -42px; --b: 8s; --bd: -3s; }
+html.nd .nd-decor .d3 { width: 360px; height: 360px; bottom: -6%; inset-inline-end: 3%; --t: 78s; --r0: 6deg; --r1: -6deg; --dx: 50px; --dy: -30px; --b: 13s; --bd: -6s; }
+html.nd .nd-decor .d4 { width: 250px; height: 250px; top: 3%; inset-inline-end: 9%; --t: 58s; --r0: -6deg; --r1: 12deg; --dx: -34px; --dy: 44px; --b: 9s; --bd: -2s; }
+html.nd .nd-decor .d5 { width: 230px; height: 230px; bottom: 5%; inset-inline-start: 20%; --t: 70s; --r0: 10deg; --r1: -8deg; --dx: -40px; --dy: -36px; --b: 12s; --bd: -5s; }
+@media (prefers-reduced-motion: reduce) { html.nd .nd-decor svg { animation: none; transform: rotate(var(--r0, 0deg)); } }
+@media print { .nd-decor { display: none !important; } }
+html.nd .shell { position: relative; z-index: 1; }
+
+/* الأزرار: الأساسي أسود (فاتح) / أبيض (داكن) بتدرّج، بلا أزرق */
+html.nd .btn.primary { background: var(--grad-primary) border-box; border-color: transparent; color: var(--primary-ink); box-shadow: var(--glow); }
+html.nd .btn.primary:hover { filter: brightness(1.06); }
+html.nd .btn.soft { background: var(--grad-soft); color: var(--text); border-color: color-mix(in srgb, var(--primary) 14%, transparent); }
+html.nd ::selection { background: color-mix(in srgb, var(--primary) 28%, transparent); }
+
+/* البطاقات: سطح شبه شفاف فوق الخلفية */
+html.nd .card { background: var(--surface); border-color: var(--border); box-shadow: var(--shadow); }
+
+/* القائمة الجانبية: شبه شفافة مع تغبيش خفيف */
+@media (min-width: 900px) {
+  html.nd .rail { background: color-mix(in srgb, var(--card) 42%, transparent); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); border-inline-end: 1px solid var(--border); }
+  html.nd .rail .tab { color: var(--muted); font-weight: 600; transition: background .15s, color .15s; }
+  html.nd .rail .tab:hover { background: color-mix(in srgb, var(--chip) 80%, transparent); color: var(--text); }
+  html.nd .rail .tab[aria-current="page"] { background: var(--grad-soft); color: var(--primary); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 14%, transparent); }
+  html.nd .main { position: relative; }
+}
+
+/* شاشة ضيقة: أيقونات الخلفية أصغر وأقل حتى لا تتزاحم مع المحتوى */
+@media (max-width: 899px) {
+  html.nd .nd-decor .d1 { width: 140px; height: 140px; }
+  html.nd .nd-decor .d3 { width: 160px; height: 160px; }
+  html.nd .nd-decor .d5 { width: 120px; height: 120px; }
+  html.nd .nd-decor .d2, html.nd .nd-decor .d4 { display: none; }
+  html.nd .nd-decor svg { opacity: calc(var(--decor-op) * .7); }
+}
